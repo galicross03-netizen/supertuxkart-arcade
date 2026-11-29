@@ -16,7 +16,7 @@ index 32904d2..f9b5f05 100644
      getCurrentScreen()->tearDown();
      m_menu_stack.pop_back();
 diff --git a/src/input/input_manager.cpp b/src/input/input_manager.cpp
-index 99cff96..085a767 100644
+index 99cff96..5b41731 100644
 --- a/src/input/input_manager.cpp
 +++ b/src/input/input_manager.cpp
 @@ -17,6 +17,14 @@
@@ -299,7 +299,26 @@ index 99cff96..085a767 100644
  //-----------------------------------------------------------------------------
  void InputManager::handleStaticAction(int key, int value)
  {
-@@ -954,6 +1206,7 @@ bool InputManager::masterPlayerOnly() const
+@@ -904,6 +1156,18 @@ void InputManager::dispatchInput(Input::InputType type, int deviceID,
+                     return;
+                 }
+ 
++                // ARCADE : volant (gauche / droite seulement) tourne a fond
++                // dans les menus = ligne du dessous (a droite) ou du dessus
++                // (a gauche). Tourne normalement = gauche / droite.
++                if (type == Input::IT_STICKMOTION &&
++                    abs(value) > Input::MAX_VALUE * 9 / 10)
++                {
++                    if (action == PA_MENU_RIGHT)
++                        action = PA_MENU_DOWN;
++                    else if (action == PA_MENU_LEFT)
++                        action = PA_MENU_UP;
++                }
++
+                 // all is good, pass the translated input event on to the
+                 // event handler
+                 GUIEngine::EventHandler::get()
+@@ -954,6 +1218,7 @@ bool InputManager::masterPlayerOnly() const
   */
  EventPropagation InputManager::input(const SEvent& event)
  {
@@ -307,7 +326,7 @@ index 99cff96..085a767 100644
      const float ORIENTATION_MULTIPLIER = 10.0f;
      if (event.EventType == EET_JOYSTICK_INPUT_EVENT)
      {
-@@ -1044,6 +1297,13 @@ EventPropagation InputManager::input(const SEvent& event)
+@@ -1044,6 +1309,13 @@ EventPropagation InputManager::input(const SEvent& event)
                  }
              }
  
@@ -489,7 +508,7 @@ index 3cc0052..a1a1e18 100644
      if (RaceManager::get()->getMajorMode() == RaceManager::MAJOR_MODE_GRAND_PRIX)
      {
 diff --git a/src/states_screens/main_menu_screen.cpp b/src/states_screens/main_menu_screen.cpp
-index ccd4a46..a57d5b9 100644
+index ccd4a46..97fdf54 100644
 --- a/src/states_screens/main_menu_screen.cpp
 +++ b/src/states_screens/main_menu_screen.cpp
 @@ -42,6 +42,8 @@
@@ -577,18 +596,29 @@ index ccd4a46..a57d5b9 100644
      }
      else if (selection == "addons")
      {
-@@ -704,6 +732,11 @@ void MainMenuScreen::onDisabledItemClicked(const std::string& item)
+@@ -704,19 +732,8 @@ void MainMenuScreen::onDisabledItemClicked(const std::string& item)
  
  bool MainMenuScreen::onEscapePressed()
  {
-+    // ARCADE : Echap / Retour sur l'ecran principal ne fait rien
-+    // (plus de fenetre "Voulez-vous vraiment quitter ?").
-+    // Pour fermer le jeu : Alt+F4.
-+    return false;
-+
-     class ConfirmClose :
-           public MessageDialog::IConfirmDialogListener
-     {
+-    class ConfirmClose :
+-          public MessageDialog::IConfirmDialogListener
+-    {
+-    public:
+-        virtual void onConfirm()
+-        {
+-            GUIEngine::ModalDialog::dismiss();
+-            main_loop->abort();
+-        }   // onConfirm
+-    };   // ConfirmClose
+-
+-    new MessageDialog(_("Are you sure you want to quit STK?"),
+-        MessageDialog::MESSAGE_DIALOG_YESNO, new ConfirmClose(),
+-        true/*delete_listener*/);
++    // ARCADE : Echap / Retour sur l'ecran principal ne fait RIEN.
++    // La fenetre "Voulez-vous vraiment quitter STK ?" n'existe plus.
++    // (seul Alt+F4 ferme le jeu)
+     return false;
+ }   // onEscapePressed
 diff --git a/src/states_screens/online/create_server_screen.cpp b/src/states_screens/online/create_server_screen.cpp
 index 1e82d5d..38a88dd 100644
 --- a/src/states_screens/online/create_server_screen.cpp
