@@ -21,7 +21,7 @@ jobs:
         working-directory: stk-code
         shell: bash
         run: |
-          curl -sSL -o deps.zip https://github.com/supertuxkart/dependencies/releases/download/preview/dependencies-win-x86_64.zip
+          curl -sSL -o deps.zip https://github.com/supertuxkart/dependencies/releases/download/1.5/dependencies-win-x86_64.zip
           unzip -q deps.zip
       - name: Configurer
         working-directory: stk-code
