@@ -16,28 +16,37 @@ index 32904d2..f9b5f05 100644
      getCurrentScreen()->tearDown();
      m_menu_stack.pop_back();
 diff --git a/src/guiengine/widgets/dynamic_ribbon_widget.cpp b/src/guiengine/widgets/dynamic_ribbon_widget.cpp
-index e4c014a..0889d43 100644
+index e4c014a..89a4849 100644
 --- a/src/guiengine/widgets/dynamic_ribbon_widget.cpp
 +++ b/src/guiengine/widgets/dynamic_ribbon_widget.cpp
-@@ -1309,3 +1309,99 @@ irr::core::stringw DynamicRibbonWidget::getUserName(const irr::core::stringw& us
+@@ -1309,3 +1309,116 @@ irr::core::stringw DynamicRibbonWidget::getUserName(const irr::core::stringw& us
      else
          return (user_name.subString(0, m_max_label_length - 3) + L"...");
  }
 +
 +// -----------------------------------------------------------------------------
 +/** ARCADE : navigation avec seulement gauche / droite (volant, fleches).
-+ *  A droite au bout d'une ligne -> debut de la ligne du dessous ;
-+ *  a gauche au debut d'une ligne -> fin de la ligne du dessus.
-+ *  (derniere ligne -> premiere ligne, et inversement)
++ *  On lit l'ecran comme une page, ligne par ligne :
++ *  - a droite sur la derniere case d'une ligne -> 1re case de la ligne du
++ *    dessous ; sur la derniere ligne -> page suivante (defilement), 1re ligne ;
++ *  - a gauche sur la 1re case d'une ligne -> derniere case de la ligne du
++ *    dessus ; sur la 1re ligne -> page precedente, derniere ligne.
 + */
++static bool arcadeCellUsed(RibbonWidget& row, int c)
++{
++    if (c < 0 || c >= (int)row.getChildren().size())
++        return false;
++    const std::string& name = row.getChildren()[c].m_properties[PROP_ID];
++    return !name.empty() && name != RibbonWidget::NO_ITEM_ID;
++}
++
 +bool DynamicRibbonWidget::arcadeWrap(RibbonWidget* row, bool left,
 +                                     int playerID)
 +{
 +    if (m_deactivated || row == NULL)
 +        return false;
 +    const int row_amount = (int)m_rows.size();
-+    const int item_amount = (int)m_items.size();
-+    if (row_amount < 2 || item_amount < 2)
++    if (row_amount < 1 || m_items.size() < 2)
 +        return false;
 +    if (m_rows[0].m_ribbon_type == RIBBON_TOOLBAR)
 +        return false;
@@ -55,67 +64,75 @@ index e4c014a..0889d43 100644
 +        return false;
 +
 +    const int sel = row->getSelection(playerID);
-+    const int visible = (int)row->m_children.size();
++    const int visible = (int)row->getChildren().size();
 +    if (sel < 0 || sel >= visible)
 +        return false;
 +
-+    if (m_scrolling_enabled)
++    // premiere / derniere case occupee de la ligne courante
++    int first_used = -1, last_used = -1;
++    for (int c = 0; c < visible; c++)
 +    {
-+        // les elements sont ranges par colonnes : element = col * lignes + ligne
-+        const int cols = m_needed_cols;
-+        if (cols < 1)
-+            return false;
-+        const int fitting = cols * row_amount;
-+        int item = (sel + m_scroll_offset) * row_amount + r;
-+        item = ((item % fitting) + fitting) % fitting;
-+        const int col = item / row_amount;
-+        int target = -1;
-+        if (!left && col == cols - 1)
++        if (arcadeCellUsed(*row, c))
 +        {
-+            target = (r + 1) % row_amount;          // colonne 0, ligne suivante
++            if (first_used < 0) first_used = c;
++            last_used = c;
 +        }
-+        else if (left && col == 0)
-+        {
-+            const int prev_row = (r - 1 + row_amount) % row_amount;
-+            target = (cols - 1) * row_amount + prev_row;
-+            while (target >= item_amount && target >= row_amount)
-+                target -= row_amount;
-+        }
++    }
++    const bool can_scroll =
++        (int)m_items.size() > m_row_amount * m_col_amount;
++
++    int target_row;
++    bool to_first;
++    if (!left && sel >= last_used)
++    {
++        to_first = true;
++        if (r < row_amount - 1)
++            target_row = r + 1;
 +        else
 +        {
-+            return false;
++            if (!can_scroll && row_amount < 2)
++                return false;
++            if (can_scroll)
++                scroll(visible);
++            target_row = 0;
 +        }
-+        if (target < 0 || target >= item_amount)
-+            return false;
-+        return setSelection(target, playerID, true);
 +    }
-+
-+    // pas de defilement : tous les elements sont visibles
-+    int target_row = -1;
-+    bool first = true;
-+    if (!left && sel == visible - 1)
++    else if (left && sel <= first_used)
 +    {
-+        target_row = (r + 1) % row_amount;
-+        first = true;
-+    }
-+    else if (left && sel == 0)
-+    {
-+        target_row = (r - 1 + row_amount) % row_amount;
-+        first = false;
++        to_first = false;
++        if (r > 0)
++            target_row = r - 1;
++        else
++        {
++            if (!can_scroll && row_amount < 2)
++                return false;
++            if (can_scroll)
++                scroll(-visible);
++            target_row = row_amount - 1;
++        }
 +    }
 +    else
 +    {
 +        return false;
 +    }
-+    RibbonWidget& tr = m_rows[target_row];
-+    const int n = (int)tr.m_children.size();
-+    for (int k = 0; k < n; k++)
++
++    // cherche une case occupee dans la ligne visee (en remontant si besoin)
++    for (int tries = 0; tries < row_amount; tries++)
 +    {
-+        const int c = first ? k : n - 1 - k;
-+        const std::string& name = tr.m_children[c].m_properties[PROP_ID];
-+        if (name.empty() || name == RibbonWidget::NO_ITEM_ID)
-+            continue;
-+        return setSelection(name, playerID, true);
++        RibbonWidget& tr = m_rows[target_row];
++        const int n = (int)tr.getChildren().size();
++        for (int k = 0; k < n; k++)
++        {
++            const int c = to_first ? k : n - 1 - k;
++            if (!arcadeCellUsed(tr, c))
++                continue;
++            tr.setSelection(c, playerID);
++            tr.setFocusForPlayer(playerID);
++            propagateSelection();
++            return true;
++        }
++        target_row = to_first ? (target_row + 1) % row_amount
++                              : (target_row - 1 + row_amount) % row_amount;
 +    }
 +    return false;
 +}   // arcadeWrap
