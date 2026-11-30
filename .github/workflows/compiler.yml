@@ -2,6 +2,8 @@ name: Compiler SuperTuxKart Arcade
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-2022
@@ -36,3 +38,16 @@ jobs:
           path: |
             stk-code/build/bin/**/*.exe
             stk-code/build/bin/**/*.dll
+      - name: Publier le .exe dans la branche resultat
+        if: github.ref_name == 'arcade'
+        shell: bash
+        run: |
+          mkdir out
+          find stk-code/build/bin -name "*.exe" -exec cp {} out/ \;
+          find stk-code/build/bin -name "*.dll" -exec cp {} out/ \;
+          cd out
+          git init -q
+          git checkout -q -b resultat
+          git add -A
+          git -c user.name=github-actions -c user.email=actions@github.com commit -qm "SuperTuxKart Arcade exe ${{ github.sha }}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" resultat

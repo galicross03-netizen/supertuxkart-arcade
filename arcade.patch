@@ -15,6 +15,154 @@ index 32904d2..f9b5f05 100644
      // Send tear-down event to menu
      getCurrentScreen()->tearDown();
      m_menu_stack.pop_back();
+diff --git a/src/guiengine/widgets/dynamic_ribbon_widget.cpp b/src/guiengine/widgets/dynamic_ribbon_widget.cpp
+index e4c014a..0889d43 100644
+--- a/src/guiengine/widgets/dynamic_ribbon_widget.cpp
++++ b/src/guiengine/widgets/dynamic_ribbon_widget.cpp
+@@ -1309,3 +1309,99 @@ irr::core::stringw DynamicRibbonWidget::getUserName(const irr::core::stringw& us
+     else
+         return (user_name.subString(0, m_max_label_length - 3) + L"...");
+ }
++
++// -----------------------------------------------------------------------------
++/** ARCADE : navigation avec seulement gauche / droite (volant, fleches).
++ *  A droite au bout d'une ligne -> debut de la ligne du dessous ;
++ *  a gauche au debut d'une ligne -> fin de la ligne du dessus.
++ *  (derniere ligne -> premiere ligne, et inversement)
++ */
++bool DynamicRibbonWidget::arcadeWrap(RibbonWidget* row, bool left,
++                                     int playerID)
++{
++    if (m_deactivated || row == NULL)
++        return false;
++    const int row_amount = (int)m_rows.size();
++    const int item_amount = (int)m_items.size();
++    if (row_amount < 2 || item_amount < 2)
++        return false;
++    if (m_rows[0].m_ribbon_type == RIBBON_TOOLBAR)
++        return false;
++
++    int r = -1;
++    for (int i = 0; i < row_amount; i++)
++    {
++        if (m_rows.get(i) == row)
++        {
++            r = i;
++            break;
++        }
++    }
++    if (r < 0)
++        return false;
++
++    const int sel = row->getSelection(playerID);
++    const int visible = (int)row->m_children.size();
++    if (sel < 0 || sel >= visible)
++        return false;
++
++    if (m_scrolling_enabled)
++    {
++        // les elements sont ranges par colonnes : element = col * lignes + ligne
++        const int cols = m_needed_cols;
++        if (cols < 1)
++            return false;
++        const int fitting = cols * row_amount;
++        int item = (sel + m_scroll_offset) * row_amount + r;
++        item = ((item % fitting) + fitting) % fitting;
++        const int col = item / row_amount;
++        int target = -1;
++        if (!left && col == cols - 1)
++        {
++            target = (r + 1) % row_amount;          // colonne 0, ligne suivante
++        }
++        else if (left && col == 0)
++        {
++            const int prev_row = (r - 1 + row_amount) % row_amount;
++            target = (cols - 1) * row_amount + prev_row;
++            while (target >= item_amount && target >= row_amount)
++                target -= row_amount;
++        }
++        else
++        {
++            return false;
++        }
++        if (target < 0 || target >= item_amount)
++            return false;
++        return setSelection(target, playerID, true);
++    }
++
++    // pas de defilement : tous les elements sont visibles
++    int target_row = -1;
++    bool first = true;
++    if (!left && sel == visible - 1)
++    {
++        target_row = (r + 1) % row_amount;
++        first = true;
++    }
++    else if (left && sel == 0)
++    {
++        target_row = (r - 1 + row_amount) % row_amount;
++        first = false;
++    }
++    else
++    {
++        return false;
++    }
++    RibbonWidget& tr = m_rows[target_row];
++    const int n = (int)tr.m_children.size();
++    for (int k = 0; k < n; k++)
++    {
++        const int c = first ? k : n - 1 - k;
++        const std::string& name = tr.m_children[c].m_properties[PROP_ID];
++        if (name.empty() || name == RibbonWidget::NO_ITEM_ID)
++            continue;
++        return setSelection(name, playerID, true);
++    }
++    return false;
++}   // arcadeWrap
+diff --git a/src/guiengine/widgets/dynamic_ribbon_widget.hpp b/src/guiengine/widgets/dynamic_ribbon_widget.hpp
+index 738ce58..4643b81 100644
+--- a/src/guiengine/widgets/dynamic_ribbon_widget.hpp
++++ b/src/guiengine/widgets/dynamic_ribbon_widget.hpp
+@@ -284,6 +284,10 @@ namespace GUIEngine
+         void updateItemDisplay();
+ 
+         /** Get the internal name (ID) of the selected item */
++        /** ARCADE : au bout d'une ligne, gauche / droite passe a la ligne
++         *  du dessus / du dessous. \return true si la selection a change. */
++        bool arcadeWrap(RibbonWidget* row, bool left, int playerID);
++
+         const std::string& getSelectionIDString(const int playerID);
+ 
+         /** Get the user-visible text of the selected item */
+diff --git a/src/guiengine/widgets/ribbon_widget.cpp b/src/guiengine/widgets/ribbon_widget.cpp
+index c566363..abcc954 100644
+--- a/src/guiengine/widgets/ribbon_widget.cpp
++++ b/src/guiengine/widgets/ribbon_widget.cpp
+@@ -16,6 +16,7 @@
+ //  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ 
+ #include "guiengine/widgets/ribbon_widget.hpp"
++#include "guiengine/widgets/dynamic_ribbon_widget.hpp"
+ 
+ #include <cmath>
+ 
+@@ -327,6 +328,16 @@ EventPropagation RibbonWidget::moveToNextItem(const bool horizontally, const boo
+     // Do nothing and do not block navigating out of the widget
+     if (result == EVENT_BLOCK) return result;
+ 
++    // ARCADE : grille (persos, circuits) -> au bout de la ligne, on change
++    // de ligne avec seulement gauche / droite
++    if (horizontally && m_event_handler != NULL)
++    {
++        DynamicRibbonWidget* grid =
++            dynamic_cast<DynamicRibbonWidget*>(m_event_handler);
++        if (grid != NULL && grid->arcadeWrap(this, reverse, playerID))
++            return EVENT_LET;
++    }
++
+     int old_selection = m_selection[playerID];
+     selectNextActiveWidget(horizontally, reverse, playerID, old_selection);
+ 
 diff --git a/src/input/input_manager.cpp b/src/input/input_manager.cpp
 index 99cff96..5b41731 100644
 --- a/src/input/input_manager.cpp
