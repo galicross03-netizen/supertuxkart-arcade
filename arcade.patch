@@ -181,13 +181,14 @@ index c566363..abcc954 100644
      selectNextActiveWidget(horizontally, reverse, playerID, old_selection);
  
 diff --git a/src/input/input_manager.cpp b/src/input/input_manager.cpp
-index 99cff96..5b41731 100644
+index 99cff96..85ee1e4 100644
 --- a/src/input/input_manager.cpp
 +++ b/src/input/input_manager.cpp
-@@ -17,6 +17,14 @@
+@@ -17,6 +17,15 @@
  //  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  
  #include "input/input_manager.hpp"
++#include "config/player_manager.hpp"
 +#include <cstdlib>
 +#include "utils/log.hpp"
 +#include "utils/time.hpp"
@@ -199,7 +200,7 @@ index 99cff96..5b41731 100644
  
  #include "config/user_config.hpp"
  #include "graphics/camera/camera_fps.hpp"
-@@ -109,6 +117,9 @@ InputManager::InputManager() : m_mode(BOOTSTRAP),
+@@ -109,6 +118,9 @@ InputManager::InputManager() : m_mode(BOOTSTRAP),
      m_device_manager->initialize();
  
      m_master_player_only = false;
@@ -209,7 +210,7 @@ index 99cff96..5b41731 100644
  #ifndef SERVER_ONLY
  #ifdef __SWITCH__
      padConfigureInput(8, HidNpadStyleSet_NpadStandard);
-@@ -241,6 +252,7 @@ SDLController* InputManager::getSDLController(unsigned i) {
+@@ -241,6 +253,7 @@ SDLController* InputManager::getSDLController(unsigned i) {
  // -----------------------------------------------------------------------------
  void InputManager::update(float dt)
  {
@@ -217,7 +218,7 @@ index 99cff96..5b41731 100644
  #ifdef ENABLE_WIIUSE
      if (wiimote_manager)
          wiimote_manager->update();
-@@ -284,6 +296,246 @@ InputManager::~InputManager()
+@@ -284,6 +297,263 @@ InputManager::~InputManager()
      delete m_device_manager;
  }   // ~InputManager
  
@@ -399,6 +400,16 @@ index 99cff96..5b41731 100644
 +        return;
 +    }
 +
++    // pas encore de pilote (1er lancement : creation du profil) ou une
++    // question a l'ecran : on ne touche a rien
++    if (PlayerManager::getCurrentPlayer() == NULL ||
++        (StateManager::get()->getGameState() == GUIEngine::MENU &&
++         GUIEngine::ModalDialog::isADialogActive()))
++    {
++        m_arcade_last_input = now;
++        return;
++    }
++
 +    World* world = World::getWorld();
 +    GUIEngine::Screen* screen = GUIEngine::getCurrentScreen();
 +    const GUIEngine::GameState state = StateManager::get()->getGameState();
@@ -434,6 +445,13 @@ index 99cff96..5b41731 100644
 +            return;
 +        }
 +        const std::string& name = screen->getName();
++        // ecrans de creation / choix du pilote : pas de retour auto
++        if (name.find("user_screen") != std::string::npos ||
++            name.find("register") != std::string::npos)
++        {
++            m_arcade_last_input = now;
++            return;
++        }
 +        if (networking &&
 +            (name == "online/networking_lobby.stkgui"))
 +            limit = host ? 300.0f : 180.0f;
@@ -464,7 +482,7 @@ index 99cff96..5b41731 100644
  //-----------------------------------------------------------------------------
  void InputManager::handleStaticAction(int key, int value)
  {
-@@ -904,6 +1156,18 @@ void InputManager::dispatchInput(Input::InputType type, int deviceID,
+@@ -904,6 +1174,18 @@ void InputManager::dispatchInput(Input::InputType type, int deviceID,
                      return;
                  }
  
@@ -483,7 +501,7 @@ index 99cff96..5b41731 100644
                  // all is good, pass the translated input event on to the
                  // event handler
                  GUIEngine::EventHandler::get()
-@@ -954,6 +1218,7 @@ bool InputManager::masterPlayerOnly() const
+@@ -954,6 +1236,7 @@ bool InputManager::masterPlayerOnly() const
   */
  EventPropagation InputManager::input(const SEvent& event)
  {
@@ -491,7 +509,7 @@ index 99cff96..5b41731 100644
      const float ORIENTATION_MULTIPLIER = 10.0f;
      if (event.EventType == EET_JOYSTICK_INPUT_EVENT)
      {
-@@ -1044,6 +1309,13 @@ EventPropagation InputManager::input(const SEvent& event)
+@@ -1044,6 +1327,13 @@ EventPropagation InputManager::input(const SEvent& event)
                  }
              }
  
