@@ -45,6 +45,15 @@ jobs:
           mkdir out
           find stk-code/build/bin -name "*.exe" -exec cp {} out/ \;
           find stk-code/build/bin -name "*.dll" -exec cp {} out/ \;
+          # bibliotheques Visual C++ (absentes sur certains PC)
+          for f in msvcp140.dll msvcp140_1.dll msvcp140_2.dll vcruntime140.dll vcruntime140_1.dll concrt140.dll; do
+            cp "/c/Windows/System32/$f" out/ 2>/dev/null || echo "absent: $f"
+          done
+          # symboles de debogage (pour lire un eventuel plantage)
+          for p in $(find stk-code/build/bin -name "supertuxkart.pdb"); do
+            if [ $(stat -c%s "$p") -lt 95000000 ]; then cp "$p" out/; else echo "pdb trop gros"; fi
+          done
+          ls -la out
           cd out
           git init -q
           git checkout -q -b resultat
