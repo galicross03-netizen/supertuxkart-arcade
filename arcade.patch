@@ -803,7 +803,7 @@ index ccd4a46..97fdf54 100644
      return false;
  }   // onEscapePressed
 diff --git a/src/states_screens/online/create_server_screen.cpp b/src/states_screens/online/create_server_screen.cpp
-index 1e82d5d..38a88dd 100644
+index 1e82d5d..48e03ce 100644
 --- a/src/states_screens/online/create_server_screen.cpp
 +++ b/src/states_screens/online/create_server_screen.cpp
 @@ -33,6 +33,7 @@
@@ -814,15 +814,16 @@ index 1e82d5d..38a88dd 100644
  #include "states_screens/state_manager.hpp"
  #include "states_screens/online/networking_lobby.hpp"
  #include "utils/stk_process.hpp"
-@@ -449,3 +450,53 @@ void CreateServerScreen::tearDown()
+@@ -449,3 +450,54 @@ void CreateServerScreen::tearDown()
  {
  }   // tearDown
  
 +
 +// ----------------------------------------------------------------------------
 +/** ARCADE : salon LAN automatique.
-+ *  - pas de proprietaire : chacun appuie sur "Pret" ;
-+ *  - la partie ne demarre que quand TOUT LE MONDE est pret (2 joueurs min.) ;
++ *  - pas de proprietaire, pas de bouton "Pret" ;
++ *  - la partie demarre toute seule 20 s apres l'arrivee du 2e joueur ;
++ *  - difficulte toujours SuperTux ;
 + *  - ensuite chacun prepare sa partie (kart + circuit/tours/sens) et la
 + *    roulette tire au sort parmi les choix (voir ServerLobby::handleAllVotes).
 + */
@@ -843,10 +844,10 @@ index 1e82d5d..38a88dd 100644
 +    ServerConfig::m_server_configurable = false;
 +    ServerConfig::m_owner_less = true;
 +    ServerConfig::m_server_mode = 3;          // course normale, course simple
-+    ServerConfig::m_server_difficulty = UserConfigParams::m_difficulty;
++    ServerConfig::m_server_difficulty = RaceManager::DIFFICULTY_BEST; // SuperTux
 +    ServerConfig::m_server_max_players = max_players;
 +    ServerConfig::m_min_start_game_players = 2;
-+    ServerConfig::m_start_game_counter = 36000.0f; // pas de depart force
++    ServerConfig::m_start_game_counter = 20.0f;   // depart auto 20 s apres le 2e joueur
 +    ServerConfig::m_voting_timeout = 90.0f;   // temps pour preparer sa partie
 +    ServerConfig::m_track_voting = true;
 +    // fin auto de la course apres le 1er arrive (un joueur absent ne bloque pas)
@@ -861,7 +862,7 @@ index 1e82d5d..38a88dd 100644
 +    SocketAddress server_address(0x7f000001, 0);
 +    auto server = std::make_shared<Server>(0/*server_id*/, name,
 +        max_players, /*current_player*/0,
-+        (RaceManager::Difficulty)(int)UserConfigParams::m_difficulty,
++        RaceManager::DIFFICULTY_BEST,
 +        0, server_address, false/*password*/, false);
 +
 +    ChildLoop* cl = new ChildLoop(clc);
@@ -883,10 +884,37 @@ index e396c45..9fee489 100644
      virtual void onUpdate(float delta) OVERRIDE;
  
 diff --git a/src/states_screens/online/networking_lobby.cpp b/src/states_screens/online/networking_lobby.cpp
-index 94caa41..075ef15 100644
+index 94caa41..0eea2bc 100644
 --- a/src/states_screens/online/networking_lobby.cpp
 +++ b/src/states_screens/online/networking_lobby.cpp
-@@ -692,6 +692,11 @@ void NetworkingLobby::onUpdate(float delta)
+@@ -85,6 +85,8 @@ NetworkingLobby::NetworkingLobby() : Screen("online/networking_lobby.stkgui")
+     //I18N: In the networking lobby
+     m_header_text = _("Lobby");
+     m_header = NULL;
++    m_arcade_alone_since = 0;
++    m_arcade_hidden = false;
+     m_text_bubble = NULL;
+     m_timeout_message = NULL;
+     m_start_button = NULL;
+@@ -189,6 +191,8 @@ void NetworkingLobby::init()
+     m_cur_starting_timer = std::numeric_limits<int64_t>::max();
+     m_min_start_game_players = 0;
+     m_timeout_message->setVisible(false);
++    m_arcade_alone_since = 0;
++    m_arcade_hidden = false;
+ 
+     m_start_text = _("Start race");
+     //I18N: In the networking lobby, ready button is to allow player to tell
+@@ -465,7 +469,7 @@ void NetworkingLobby::updateServerInfos()
+ }   // updateServerInfos
+ 
+ // ----------------------------------------------------------------------------
+-void NetworkingLobby::onUpdate(float delta)
++void NetworkingLobby::onUpdateStk(float delta)
+ {
+     m_addon_install = NULL;
+     if (NetworkConfig::get()->isServer() || !STKHost::existHost())
+@@ -692,6 +696,11 @@ void NetworkingLobby::onUpdate(float delta)
                  "Starting after %d seconds, "
                  "or once everyone has pressed the 'Ready' button.",
                  (int)remain);
@@ -898,6 +926,157 @@ index 94caa41..075ef15 100644
              m_timeout_message->setText(msg, false);
          }
      }
+@@ -1089,3 +1098,132 @@ void NetworkingLobby::setJoinedServer(std::shared_ptr<Server> server)
+     m_server_info.clear();
+     m_header_text = _("Lobby");
+ }   // setJoinedServer
++
++// ----------------------------------------------------------------------------
++/** ARCADE : salon ultra simple (pour les enfants).
++ *  - gros texte "LA PARTIE VA COMMENCER DANS 20 SECONDES" ;
++ *  - a droite, les joueurs connectes ;
++ *  - pas de bouton Pret, pas de chat, pas d'infos du serveur ;
++ *  - seul pendant 20 s -> retour a l'ecran Multijoueurs / Solo ;
++ *  - 2 joueurs ou plus -> la partie demarre toute seule apres 20 s.
++ */
++void NetworkingLobby::onUpdate(float delta)
++{
++    if (NetworkConfig::get()->isServer() || !STKHost::existHost())
++        return;
++    m_header_text = L"MULTIJOUEURS";
++    onUpdateStk(delta);
++    if (!STKHost::existHost())
++        return;
++    if (!arcadeUpdate())
++        return;     // on vient de quitter le salon
++    arcadeHideWidgets();
++}   // onUpdate
++
++// ----------------------------------------------------------------------------
++static GUIEngine::Widget* arcadeFindContainer(
++    const PtrVector<GUIEngine::Widget>& list, GUIEngine::Widget* inner)
++{
++    for (unsigned i = 0; i < list.size(); i++)
++    {
++        GUIEngine::Widget* w = const_cast<GUIEngine::Widget*>(list.get(i));
++        const PtrVector<GUIEngine::Widget>& ch = w->getChildren();
++        for (unsigned j = 0; j < ch.size(); j++)
++        {
++            if (ch.get(j) == inner)
++                return w;
++        }
++        GUIEngine::Widget* r = arcadeFindContainer(ch, inner);
++        if (r)
++            return r;
++    }
++    return NULL;
++}
++
++void NetworkingLobby::arcadeHideWidgets()
++{
++    m_start_button->setVisible(false);
++    m_config_button->setVisible(false);
++    m_chat_box->setVisible(false);
++    m_chat_box->setActive(false);
++    m_send_button->setVisible(false);
++    m_send_button->setActive(false);
++    m_emoji_button->setVisible(false);
++    m_emoji_button->setActive(false);
++    m_timeout_message->setVisible(false);
++    if (!m_arcade_hidden)
++    {
++        m_arcade_hidden = true;
++        // cache tout le cadre du chat (en bas)
++        GUIEngine::Widget* row = arcadeFindContainer(m_widgets, m_chat_box);
++        GUIEngine::Widget* box = row ?
++            arcadeFindContainer(m_widgets, row) : NULL;
++        if (box)
++            box->setVisible(false);
++        else if (row)
++            row->setVisible(false);
++    }
++}   // arcadeHideWidgets
++
++// ----------------------------------------------------------------------------
++/** \return false si on a quitte le salon (personne d'autre n'est venu). */
++bool NetworkingLobby::arcadeUpdate()
++{
++    const uint64_t now = StkTime::getMonoTimeMs();
++    if (m_arcade_alone_since == 0)
++        m_arcade_alone_since = now;
++    m_header_text = L"MULTIJOUEURS";
++
++    core::stringw msg;
++    auto cl = LobbyProtocol::get<ClientLobby>();
++    if (!cl || !cl->isLobbyReady())
++    {
++        msg = L"RECHERCHE DES JOUEURS...";
++        m_arcade_alone_since = now;
++    }
++    else if (cl->isWaitingForGame())
++    {
++        msg = L"UNE COURSE EST EN COURS.\nATTENDS LA PROCHAINE !";
++        m_arcade_alone_since = now;
++    }
++    else
++    {
++        const unsigned players =
++            m_player_list ? m_player_list->getItemCount() : 0;
++        int remain = 20;
++        if (players >= 2)
++        {
++            m_arcade_alone_since = now;
++            if (m_cur_starting_timer != std::numeric_limits<int64_t>::max())
++            {
++                remain = (int)((m_cur_starting_timer - (int64_t)now) / 1000);
++                if (remain < 0)
++                    remain = 0;
++            }
++        }
++        else
++        {
++            remain = 20 - (int)((now - m_arcade_alone_since) / 1000);
++            if (remain <= 0)
++            {
++                // personne n'est venu : retour a l'ecran Multijoueurs / Solo
++                StateManager::get()->escapePressed();
++                return false;
++            }
++        }
++        msg = L"LA PARTIE VA COMMENCER DANS\n";
++        msg += StringUtils::toWString(remain);
++        msg += (remain > 1) ? L" SECONDES" : L" SECONDE";
++    }
++
++    if (m_text_bubble && m_text_bubble->getIrrlichtElement())
++    {
++        gui::IGUIStaticText* st =
++            m_text_bubble->getIrrlichtElement<gui::IGUIStaticText>();
++        st->setUseGlyphLayoutsOnly(false);
++        st->setOverrideFont(GUIEngine::getTitleFont());
++        st->setTextAlignment(gui::EGUIA_CENTER, gui::EGUIA_CENTER);
++        m_text_bubble->setText(msg, false);
++    }
++    return true;
++}   // arcadeUpdate
+diff --git a/src/states_screens/online/networking_lobby.hpp b/src/states_screens/online/networking_lobby.hpp
+index 9184ce9..bee0600 100644
+--- a/src/states_screens/online/networking_lobby.hpp
++++ b/src/states_screens/online/networking_lobby.hpp
+@@ -95,6 +95,13 @@ private:
+     GUIEngine::LabelWidget* m_header;
+     GUIEngine::LabelWidget* m_text_bubble;
+     GUIEngine::LabelWidget* m_timeout_message;
++
++    /** ARCADE : salon simplifie (gros compte a rebours, liste des joueurs). */
++    uint64_t m_arcade_alone_since;
++    bool m_arcade_hidden;
++    bool arcadeUpdate();
++    void arcadeHideWidgets();
++    void onUpdateStk(float delta);
+     GUIEngine::IconButtonWidget* m_start_button;
+     GUIEngine::IconButtonWidget* m_config_button;
+     GUIEngine::ListWidget* m_player_list;
 diff --git a/src/states_screens/online/server_selection.cpp b/src/states_screens/online/server_selection.cpp
 index c83ae94..8a015d1 100644
 --- a/src/states_screens/online/server_selection.cpp
@@ -1108,6 +1287,50 @@ index 227194c..d6fe868 100644
          m_winning_index = std::numeric_limits<uint32_t>::max();
          m_vote_list = NULL;
          m_reversed = NULL;
+diff --git a/src/states_screens/race_setup_screen.cpp b/src/states_screens/race_setup_screen.cpp
+index 26603ef..96cfb1a 100644
+--- a/src/states_screens/race_setup_screen.cpp
++++ b/src/states_screens/race_setup_screen.cpp
+@@ -193,6 +193,30 @@ void RaceSetupScreen::init()
+             hardestWidget->unsetBadge(LOCKED_BADGE);
+             hardestWidget->setActive(true);
+         }
++
++        // ARCADE : plus de choix de difficulte (toujours SuperTux)
++        UserConfigParams::m_difficulty = RaceManager::DIFFICULTY_BEST;
++        RaceManager::get()->setDifficulty(RaceManager::DIFFICULTY_BEST);
++        w->setVisible(false);
++        // cache aussi le cadre et le titre "Selectionne une difficulte"
++        for (unsigned i = 0; i < m_widgets.size(); i++)
++        {
++            PtrVector<Widget>& top = m_widgets[i].getChildren();
++            for (unsigned j = 0; j < top.size(); j++)
++            {
++                bool has_ribbon = false;
++                for (unsigned k = 0; k < top[j].getChildren().size(); k++)
++                {
++                    if (top[j].getChildren().get(k) == w)
++                        has_ribbon = true;
++                }
++                if (!has_ribbon)
++                    continue;
++                top[j].setVisible(false);          // le cadre
++                if (j >= 2)
++                    top[j - 2].setVisible(false);  // le titre
++            }
++        }
+     }
+ }   // init
+ 
+@@ -288,6 +312,8 @@ void RaceSetupScreen::assignDifficulty()
+         difficulty_widget->getSelectionIDString(PLAYER_ID_GAME_MASTER);
+     
+     RaceManager::Difficulty diff = RaceManager::convertDifficulty(difficulty);
++    // ARCADE : toujours la difficulte SuperTux
++    diff = RaceManager::DIFFICULTY_BEST;
+     UserConfigParams::m_difficulty = diff;
+     RaceManager::get()->setDifficulty(diff);
+ }   // assignDifficulty
 diff --git a/src/states_screens/state_manager.cpp b/src/states_screens/state_manager.cpp
 index 1c6b9f8..49d444d 100644
 --- a/src/states_screens/state_manager.cpp
