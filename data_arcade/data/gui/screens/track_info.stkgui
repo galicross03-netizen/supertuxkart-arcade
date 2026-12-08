@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<stkgui>
+    <icon-button id="back" x="1%" y="0" height="9%" icon="gui/icons/back.png"/>
+
+    <!-- ARCADE : ecran simplifie, tout en gros. Depart automatique en 5 s. -->
+    <div x="2%" y="1%" width="96%" height="98%" layout="vertical-row">
+        <header id="name" height="8%" width="80%" align="center" text_align="center"/>
+        <spacer width="1" height="1%"/>
+
+        <div width="100%" height="91%" layout="horizontal-row">
+
+            <!-- Gauche : meilleurs scores en gros -->
+            <box width="56%" height="100%" padding="15" layout="vertical-row">
+                <label id="highscores" width="100%" height="14%" text_align="center"/>
+                <spacer width="1" height="2%"/>
+                <label id="arcade-scores" width="100%" proportion="1" text_align="left" word_wrap="true"/>
+                <list id="highscore_entries" x="0" y="0" width="100%" height="4%"/>
+            </box>
+
+            <spacer width="2%" height="1"/>
+
+            <!-- Droite : image du circuit, compte a rebours, bouton -->
+            <div width="42%" height="100%" layout="vertical-row">
+                <icon-button width="100%" height="40%" id="screenshot" custom_ratio="1.33333"/>
+                <spacer width="1" height="2%"/>
+                <box width="100%" height="36%" padding="10" layout="vertical-row">
+                    <label id="arcade-countdown" width="100%" height="100%" text_align="center" word_wrap="true"/>
+                </box>
+                <label id="author" width="100%" height="5%" text_align="center" word_wrap="true"/>
+                <buttonbar id="buttons" height="16%" width="100%" align="center">
+                    <icon-button id="start" width="64" height="64" icon="gui/icons/green_check.png"
+                            I18N="In the track info screen" text="Start Race"/>
+                </buttonbar>
+            </div>
+        </div>
+    </div>
+
+    <!-- Options cachees (valeurs par defaut), gardees pour le jeu -->
+    <box x="2%" y="70%" width="50%" height="28%" layout="vertical-row" id="race-options-box">
+        <div width="100%" height="fit" layout="horizontal-row" id="target-type-div">
+            <div proportion="3" height="fit" layout="horizontal-row">
+                <spinner id="target-type-spinner" width="100%" align="center" wrap_around="true" />
+            </div>
+            <label id="target-type-text" proportion="3" I18N="In the track info screen" text_align="left" />
+        </div>
+        <div width="100%" height="fit" layout="horizontal-row" >
+            <div proportion="1" height="fit" layout="horizontal-row">
+                <spinner id="target-value-spinner" width="100%" min_value="1" max_value="20" align="center" wrap_around="true" />
+            </div>
+            <label id="target-value-text" proportion="3" I18N="In the track info screen" text="Number of laps" text_align="left" align="center"/>
+        </div>
+        <div width="100%" height="fit" layout="horizontal-row" >
+            <div proportion="1" height="fit" layout="horizontal-row">
+                <spinner id="ai-spinner" width="100%" min_value="1" max_value="20" align="center" wrap_around="true" />
+            </div>
+            <label id="ai-text" proportion="3" I18N="In the track info screen" text="Number of AI karts" text_align="left" align="center"/>
+        </div>
+        <div width="100%" height="fit" layout="horizontal-row" id="ai-blue-div">
+            <div proportion="1" height="fit" layout="horizontal-row">
+                <spinner id="ai-blue-spinner" width="100%" min_value="1" max_value="20" align="center" wrap_around="true" />
+            </div>
+            <label id="ai-blue-text" proportion="3" I18N="In the track info screen" text="Number of blue team AI karts" text_align="left" align="center"/>
+        </div>
+        <div width="100%" height="fit" layout="horizontal-row" >
+            <div proportion="1" height="fit" layout="horizontal-row">
+                <div width="100%" height="fit" text-align="center" layout="vertical-row" >
+                    <checkbox id="option" align="center"/>
+                </div>
+            </div>
+            <label id="option-text" proportion="3" I18N="In the track info screen" text_align="left" align="center"/>
+        </div>
+        <div width="100%" height="fit" layout="horizontal-row" >
+            <div proportion="1" height="fit" layout="horizontal-row">
+                <div width="100%" height="fit" text-align="center" layout="vertical-row" >
+                    <checkbox id="record" align="center"/>
+                </div>
+            </div>
+            <label id="record-race-text" proportion="3" I18N="In the track info screen" text="Record the race for ghost replay" text_align="left" align="center"/>
+        </div>
+        <label id="max-arena-players" width="100%" text_align="center" word_wrap="true"/>
+    </box>
+</stkgui>

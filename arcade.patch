@@ -1357,3 +1357,145 @@ index 1c6b9f8..49d444d 100644
      }
      else  // menu (including in-game menu)
      {
+diff --git a/src/states_screens/track_info_screen.cpp b/src/states_screens/track_info_screen.cpp
+index dcd8e50..39bab0c 100644
+--- a/src/states_screens/track_info_screen.cpp
++++ b/src/states_screens/track_info_screen.cpp
+@@ -17,6 +17,9 @@
+ //  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ 
+ #include "states_screens/track_info_screen.hpp"
++#include "guiengine/scalable_font.hpp"
++#include <cmath>
++#include <algorithm>
+ 
+ #include "challenges/unlock_manager.hpp"
+ #include "config/player_manager.hpp"
+@@ -352,6 +355,13 @@ void TrackInfoScreen::init()
+ 
+     RibbonWidget* bt_start = getWidget<GUIEngine::RibbonWidget>("buttons");
+     bt_start->setFocusForPlayer(PLAYER_ID_GAME_MASTER);
++
++    // ARCADE : tout en gros + depart automatique dans 5 secondes
++    m_arcade_countdown = 5.0f;
++    m_arcade_shown = -1;
++    m_arcade_started = false;
++    arcadeHideOptions();
++    updateHighScores();
+ }   // init
+ 
+ void TrackInfoScreen::setSoccerWidgets(bool has_AI)
+@@ -499,6 +509,7 @@ void TrackInfoScreen::updateHighScores()
+     int time_precision = RaceManager::get()->currentModeTimePrecision();
+ 
+     m_highscore_entries->clear();
++    core::stringw big_scores;
+     
+     // fill highscore entries
+     for (int n=0; n<HIGHSCORE_COUNT; n++)
+@@ -544,13 +555,19 @@ void TrackInfoScreen::updateHighScores()
+         
+         row.push_back(GUIEngine::ListWidget::ListCell(line.c_str(), icon, 5, false));
+         m_highscore_entries->addItem(StringUtils::toString(n), row);
++        // ARCADE : meme ligne, en gros
++        big_scores += StringUtils::toWString(n + 1) + L". " + line + L"\n";
+     }
++    arcadeBigLabel("arcade-scores", big_scores, false);
+ }   // updateHighScores
+ 
+ // ----------------------------------------------------------------------------
+ 
+ void TrackInfoScreen::onEnterPressedInternal()
+ {
++    if (m_arcade_started)
++        return;
++    m_arcade_started = true;
+     RaceManager::get()->setRecordRace(m_record_this_race);
+     // Create a copy of member variables we still need, since they will
+     // not be accessible after dismiss:
+@@ -804,3 +821,57 @@ void TrackInfoScreen::soccerSpinnerUpdate(bool blue_spinner)
+ 
+ } // soccerSpinnerUpdate
+ // ----------------------------------------------------------------------------
++
++// ----------------------------------------------------------------------------
++/** ARCADE : affiche un texte avec la grande police du jeu. */
++void TrackInfoScreen::arcadeBigLabel(const char* id, const core::stringw& text,
++                                     bool center)
++{
++    LabelWidget* l = getWidget<LabelWidget>(id);
++    if (l == NULL || l->getIrrlichtElement() == NULL)
++        return;
++    gui::IGUIStaticText* st = l->getIrrlichtElement<gui::IGUIStaticText>();
++    st->setOverrideFont(GUIEngine::getTitleFont());
++    st->setWordWrap(true);
++    st->setTextAlignment(center ? gui::EGUIA_CENTER : gui::EGUIA_UPPERLEFT,
++                         center ? gui::EGUIA_CENTER : gui::EGUIA_UPPERLEFT);
++    l->setText(text, false);
++}   // arcadeBigLabel
++
++// ----------------------------------------------------------------------------
++/** ARCADE : options cachees (tours, karts IA, sens...) : valeurs par defaut.*/
++void TrackInfoScreen::arcadeHideOptions()
++{
++    const char* ids[] = { "race-options-box", "target-type-div",
++        "target-type-spinner", "target-type-text", "target-value-spinner",
++        "target-value-text", "ai-spinner", "ai-text", "ai-blue-div",
++        "ai-blue-spinner", "ai-blue-text", "option", "option-text", "record",
++        "record-race-text", "highscore_entries", "max-arena-players" };
++    for (const char* id : ids)
++    {
++        Widget* w = getWidget(id);
++        if (w)
++            w->setVisible(false);
++    }
++    // ancien titre "Meilleurs scores" -> en gros
++    arcadeBigLabel("highscores", L"MEILLEURS SCORES", true);
++}   // arcadeHideOptions
++
++// ----------------------------------------------------------------------------
++void TrackInfoScreen::onUpdate(float dt)
++{
++    if (m_arcade_started)
++        return;
++    arcadeHideOptions();
++    m_arcade_countdown -= dt;
++    const int left = (int)std::ceil(std::max(0.0f, m_arcade_countdown));
++    if (left != m_arcade_shown)
++    {
++        m_arcade_shown = left;
++        core::stringw msg = L"LA COURSE\nCOMMENCE DANS\n";
++        msg += StringUtils::toWString(left);
++        arcadeBigLabel("arcade-countdown", msg, true);
++    }
++    if (m_arcade_countdown <= 0.0f)
++        onEnterPressedInternal();
++}   // onUpdate
+diff --git a/src/states_screens/track_info_screen.hpp b/src/states_screens/track_info_screen.hpp
+index 6ccc66e..59a26f2 100644
+--- a/src/states_screens/track_info_screen.hpp
++++ b/src/states_screens/track_info_screen.hpp
+@@ -98,6 +98,14 @@ class TrackInfoScreen : public GUIEngine::Screen,
+ 
+     /** The actual highscore text values shown. */
+     GUIEngine::ListWidget* m_highscore_entries;
++
++    /** ARCADE : ecran simplifie en gros caracteres. */
++    float m_arcade_countdown;
++    int m_arcade_shown;
++    bool m_arcade_started;
++    void arcadeBigLabel(const char* id, const core::stringw& text,
++                        bool center);
++    void arcadeHideOptions();
+     
+     irr::gui::STKModifiedSpriteBank* m_icon_bank;
+     
+@@ -113,6 +121,8 @@ public:
+     virtual ~TrackInfoScreen();
+ 
+     virtual void init() OVERRIDE;
++    /** ARCADE : compte a rebours de 5 s puis depart automatique. */
++    virtual void onUpdate(float dt) OVERRIDE;
+     virtual void beforeAddingWidget() OVERRIDE;
+     virtual void loadedFromFile() OVERRIDE;
+     virtual void tearDown() OVERRIDE;
