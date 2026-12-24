@@ -753,7 +753,7 @@ index 3cc0052..a1a1e18 100644
      if (RaceManager::get()->getMajorMode() == RaceManager::MAJOR_MODE_GRAND_PRIX)
      {
 diff --git a/src/states_screens/main_menu_screen.cpp b/src/states_screens/main_menu_screen.cpp
-index ccd4a46..9f621fb 100644
+index ccd4a46..3282f05 100644
 --- a/src/states_screens/main_menu_screen.cpp
 +++ b/src/states_screens/main_menu_screen.cpp
 @@ -18,6 +18,14 @@
@@ -839,15 +839,18 @@ index ccd4a46..9f621fb 100644
  #ifdef IOS_STK
      // iOS app doesn't like quit button in UI
      Widget* quit = getWidget("quit");
-@@ -258,6 +300,7 @@ void MainMenuScreen::init()
+@@ -258,6 +300,10 @@ void MainMenuScreen::init()
  void MainMenuScreen::onUpdate(float delta)
  {
  #ifndef SERVER_ONLY
-+    arcadeUpdate(delta);
++    // ARCADE : si on vient de passer a un autre ecran, ses elements sont
++    // detruits -> on s'arrete la (sinon plantage)
++    if (arcadeUpdate(delta))
++        return;
      NewsManager::get()->joinDownloadThreadIfExit();
  
      IconButtonWidget* addons_icon = getWidget<IconButtonWidget>("addons");
-@@ -535,7 +578,20 @@ void MainMenuScreen::eventCallback(Widget* widget, const std::string& name,
+@@ -535,7 +581,20 @@ void MainMenuScreen::eventCallback(Widget* widget, const std::string& name,
      }
      else
  #endif
@@ -869,7 +872,7 @@ index ccd4a46..9f621fb 100644
      {
          NetworkConfig::get()->unsetNetworking();
          KartSelectionScreen* s = OfflineKartSelectionScreen::getInstance();
-@@ -618,14 +674,19 @@ void MainMenuScreen::eventCallback(Widget* widget, const std::string& name,
+@@ -618,14 +677,19 @@ void MainMenuScreen::eventCallback(Widget* widget, const std::string& name,
      }
      else if (selection == "online")
      {
@@ -897,7 +900,7 @@ index ccd4a46..9f621fb 100644
      }
      else if (selection == "addons")
      {
-@@ -704,19 +765,155 @@ void MainMenuScreen::onDisabledItemClicked(const std::string& item)
+@@ -704,19 +768,156 @@ void MainMenuScreen::onDisabledItemClicked(const std::string& item)
  
  bool MainMenuScreen::onEscapePressed()
  {
@@ -943,19 +946,17 @@ index ccd4a46..9f621fb 100644
 +}   // arcadeNetworkPlayer
 +
 +// ----------------------------------------------------------------------------
-+void MainMenuScreen::arcadeUpdate(float dt)
++bool MainMenuScreen::arcadeUpdate(float dt)
 +{
 +    if (PlayerManager::getCurrentPlayer() == NULL)
-+        return;
++        return false;
 +    const uint64_t now = StkTime::getMonoTimeMs();
 +
 +    // retour d'une partie ou personne n'est venu -> solo
 +    if (m_arcade_pending == 3)
-     {
--    public:
--        virtual void onConfirm()
++    {
 +        if (m_arcade_scan && !m_arcade_scan->m_list_updated)
-+            return;
++            return false;
 +        m_arcade_scan.reset();
 +        m_arcade_pending = 0;
 +        s_arcade_solo = false;
@@ -964,12 +965,14 @@ index ccd4a46..9f621fb 100644
 +        s->setMultiplayer(false);
 +        s->setFromOverworld(false);
 +        s->push();
-+        return;
++        return true;
 +    }
 +
 +    // resultat de la recherche des parties sur le reseau
 +    if (m_arcade_scan && m_arcade_scan->m_list_updated)
-+    {
+     {
+-    public:
+-        virtual void onConfirm()
 +        std::shared_ptr<Server> found;
 +        for (auto& sv : m_arcade_scan->m_servers)
          {
@@ -1015,17 +1018,12 @@ index ccd4a46..9f621fb 100644
 +        m_arcade_invite.reset();
 +        m_arcade_invite_key = L"";
 +    }
- 
--    new MessageDialog(_("Are you sure you want to quit STK?"),
--        MessageDialog::MESSAGE_DIALOG_YESNO, new ConfirmClose(),
--        true/*delete_listener*/);
--    return false;
--}   // onEscapePressed
++
 +    // le joueur a appuye sur Start : on attend la fin d'une recherche en cours
 +    if (m_arcade_pending == 1 || m_arcade_pending == 2)
 +    {
 +        if (m_arcade_scan)
-+            return;
++            return false;
 +        const int action = m_arcade_pending;
 +        m_arcade_pending = 0;
 +        arcadeNetworkPlayer();
@@ -1044,7 +1042,7 @@ index ccd4a46..9f621fb 100644
 +        }
 +        m_arcade_invite.reset();
 +        NetworkingLobby::getInstance()->push();
-+        return;
++        return true;
 +    }
 +
 +    // nouvelle recherche toutes les 2 secondes
@@ -1054,7 +1052,10 @@ index ccd4a46..9f621fb 100644
 +        m_arcade_scan_timer = 2.0f;
 +        m_arcade_scan = ServersManager::get()->getLANRefreshRequest();
 +    }
-+
+ 
+-    new MessageDialog(_("Are you sure you want to quit STK?"),
+-        MessageDialog::MESSAGE_DIALOG_YESNO, new ConfirmClose(),
+-        true/*delete_listener*/);
 +    if (m_arcade_invite)
 +    {
 +        const int left = (int)((m_arcade_invite_deadline - now + 999) / 1000);
@@ -1065,9 +1066,11 @@ index ccd4a46..9f621fb 100644
 +    }
 +    else
 +        arcadeSetMessage(L"");
+     return false;
+-}   // onEscapePressed
 +}   // arcadeUpdate
 diff --git a/src/states_screens/main_menu_screen.hpp b/src/states_screens/main_menu_screen.hpp
-index ffe4a1b..f78d2bf 100644
+index ffe4a1b..841ed1f 100644
 --- a/src/states_screens/main_menu_screen.hpp
 +++ b/src/states_screens/main_menu_screen.hpp
 @@ -19,6 +19,10 @@
@@ -1081,7 +1084,7 @@ index ffe4a1b..f78d2bf 100644
  
  namespace GUIEngine { class Widget;       class ListWidget; 
                        class ButtonWidget; class IconButtonWidget;
-@@ -38,8 +42,23 @@ private:
+@@ -38,8 +42,24 @@ private:
  
      core::stringw m_news_text;
  
@@ -1094,7 +1097,8 @@ index ffe4a1b..f78d2bf 100644
 +    uint64_t m_arcade_invite_deadline;
 +    int m_arcade_pending; // 0 rien, 1 creer, 2 rejoindre, 3 solo
 +    core::stringw m_arcade_last_msg;
-+    void arcadeUpdate(float dt);
++    /** \return true si on vient de quitter l'ecran (ne plus rien toucher). */
++    bool arcadeUpdate(float dt);
 +    void arcadeSetMessage(const core::stringw& msg);
 +    void arcadeNetworkPlayer();
 +
