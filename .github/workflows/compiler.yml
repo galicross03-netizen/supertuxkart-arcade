@@ -21,10 +21,11 @@ jobs:
         run: git apply --whitespace=nowarn ../arcade/arcade.patch
       - name: Telecharger les bibliotheques Windows
         working-directory: stk-code
-        shell: bash
+        shell: pwsh
         run: |
-          curl -sSL -o deps.zip https://github.com/supertuxkart/dependencies/releases/download/1.5/dependencies-win-x86_64.zip
-          unzip -q deps.zip
+          Invoke-WebRequest -Uri "https://github.com/supertuxkart/dependencies/releases/download/1.5/dependencies-win-x86_64.zip" -OutFile deps.zip
+          Expand-Archive -Path deps.zip -DestinationPath . -Force
+          Get-ChildItem -Directory | Select-Object Name
       - name: Configurer
         working-directory: stk-code
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCHECK_ASSETS=OFF -DCMAKE_CXX_FLAGS_RELEASE="/MD /O2 /Ob2 /DNDEBUG /Zi" -DCMAKE_C_FLAGS_RELEASE="/MD /O2 /Ob2 /DNDEBUG /Zi" -DCMAKE_EXE_LINKER_FLAGS_RELEASE="/DEBUG /OPT:REF /OPT:ICF"
@@ -40,20 +41,15 @@ jobs:
             stk-code/build/bin/**/*.dll
       - name: Publier le .exe dans la branche resultat
         if: github.ref_name == 'arcade'
-        shell: bash
+        shell: pwsh
         run: |
-          mkdir out
-          find stk-code/build/bin -name "*.exe" -exec cp {} out/ \;
-          find stk-code/build/bin -name "*.dll" -exec cp {} out/ \;
-          # bibliotheques Visual C++ (absentes sur certains PC)
-          for f in msvcp140.dll msvcp140_1.dll msvcp140_2.dll vcruntime140.dll vcruntime140_1.dll concrt140.dll; do
-            cp "/c/Windows/System32/$f" out/ 2>/dev/null || echo "absent: $f"
-          done
-          # symboles de debogage (pour lire un eventuel plantage)
-          for p in $(find stk-code/build/bin -name "supertuxkart.pdb"); do
-            if [ $(stat -c%s "$p") -lt 95000000 ]; then cp "$p" out/; else echo "pdb trop gros"; fi
-          done
-          ls -la out
+          New-Item -ItemType Directory -Force out | Out-Null
+          Get-ChildItem stk-code/build/bin -Recurse -Include *.exe,*.dll | Copy-Item -Destination out
+          foreach ($f in @("msvcp140.dll","msvcp140_1.dll","msvcp140_2.dll","vcruntime140.dll","vcruntime140_1.dll","concrt140.dll")) {
+            if (Test-Path "C:\Windows\System32\$f") { Copy-Item "C:\Windows\System32\$f" out } else { Write-Host "absent: $f" }
+          }
+          Get-ChildItem stk-code/build/bin -Recurse -Filter supertuxkart.pdb | Where-Object { $_.Length -lt 95000000 } | Copy-Item -Destination out
+          Get-ChildItem out
           cd out
           git init -q
           git checkout -q -b resultat
