@@ -557,6 +557,36 @@ index b3b2db5..61a822b 100644
      void            scheduleExitRace() { m_schedule_exit_race = true; }
      void            scheduleTutorial();
      void            updateWorld(int ticks);
+diff --git a/src/network/network_config.cpp b/src/network/network_config.cpp
+index 6d3f676..7893192 100644
+--- a/src/network/network_config.cpp
++++ b/src/network/network_config.cpp
+@@ -221,11 +221,10 @@ std::vector<GUIEngine::Screen*>
+         }
+         else
+         {
++            // ARCADE : en LAN, retour direct a l'ecran PRESS START
+             return
+                 {
+                     MainMenuScreen::getInstance(),
+-                    OnlineScreen::getInstance(),
+-                    OnlineLanScreen::getInstance(),
+                     NetworkingLobby::getInstance(),
+                     nullptr
+                 };
+@@ -245,11 +244,10 @@ std::vector<GUIEngine::Screen*>
+         }
+         else
+         {
++            // ARCADE : en LAN, retour direct a l'ecran PRESS START
+             return
+                 {
+                     MainMenuScreen::getInstance(),
+-                    OnlineScreen::getInstance(),
+-                    OnlineLanScreen::getInstance(),
+                     nullptr
+                 };
+         }
 diff --git a/src/network/protocols/server_lobby.cpp b/src/network/protocols/server_lobby.cpp
 index 2006512..8f1bb44 100644
 --- a/src/network/protocols/server_lobby.cpp
@@ -691,10 +721,25 @@ index 3cc0052..a1a1e18 100644
      if (RaceManager::get()->getMajorMode() == RaceManager::MAJOR_MODE_GRAND_PRIX)
      {
 diff --git a/src/states_screens/main_menu_screen.cpp b/src/states_screens/main_menu_screen.cpp
-index ccd4a46..97fdf54 100644
+index ccd4a46..9f621fb 100644
 --- a/src/states_screens/main_menu_screen.cpp
 +++ b/src/states_screens/main_menu_screen.cpp
-@@ -42,6 +42,8 @@
+@@ -18,6 +18,14 @@
+ #define DEBUG_MENU_ITEM 0
+ 
+ #include "states_screens/main_menu_screen.hpp"
++#include <algorithm>
++#include "utils/time.hpp"
++#include "states_screens/online/create_server_screen.hpp"
++#include "states_screens/online/networking_lobby.hpp"
++#include "network/stk_host.hpp"
++#include "network/server_config.hpp"
++#include "network/server.hpp"
++#include "network/servers_manager.hpp"
+ 
+ #include "addons/news_manager.hpp"
+ #include "challenges/story_mode_timer.hpp"
+@@ -42,6 +50,8 @@
  #include "modes/overworld.hpp"
  #include "modes/tutorial_utils.hpp"
  #include "network/network_config.hpp"
@@ -703,7 +748,7 @@ index ccd4a46..97fdf54 100644
  #include "online/request_manager.hpp"
  #include "states_screens/addons_screen.hpp"
  #include "states_screens/credits.hpp"
-@@ -102,6 +104,15 @@ void MainMenuScreen::loadedFromFile()
+@@ -102,6 +112,16 @@ void MainMenuScreen::loadedFromFile()
          rw_top->removeChildNamed("story");
      }
  
@@ -711,15 +756,16 @@ index ccd4a46..97fdf54 100644
 +    rw_top->removeChildNamed("story");
 +    rw_top->removeChildNamed("multiplayer");
 +    rw_top->removeChildNamed("addons");
-+    if (Widget* solo = getWidget("new"))
-+        solo->setText(L"Solo");
-+    if (Widget* lan = getWidget("online"))
-+        lan->setText(L"Multijoueurs");
++    // ARCADE : un seul bouton PRESS START (solo ou multijoueur selon qui
++    // appuie sur Start dans les 10 secondes)
++    rw_top->removeChildNamed("online");
++    if (Widget* start = getWidget("new"))
++        start->setText(L"PRESS START");
 +
  #if DEBUG_MENU_ITEM != 1
      RibbonWidget* rw = getWidget<RibbonWidget>("menu_bottomrow");
      rw->removeChildNamed("test_gpwin");
-@@ -167,9 +178,12 @@ void MainMenuScreen::init()
+@@ -167,9 +187,12 @@ void MainMenuScreen::init()
      if (addons_manager && addons_manager->isLoading())
      {
          IconButtonWidget* w = getWidget<IconButtonWidget>("addons");
@@ -735,10 +781,20 @@ index ccd4a46..97fdf54 100644
      }
  
      // Initialize news iteration, show dialog when there's important news
-@@ -245,6 +259,15 @@ void MainMenuScreen::init()
+@@ -245,6 +268,25 @@ void MainMenuScreen::init()
      r->setFocusForPlayer(PLAYER_ID_GAME_MASTER);
      DemoWorld::resetIdleTime();
  
++    // ARCADE : etat de l'ecran PRESS START
++    NetworkingLobby::s_arcade_played = false;
++    m_arcade_scan_timer = 1.5f;
++    m_arcade_invite.reset();
++    m_arcade_invite_key = L"";
++    m_arcade_invite_deadline = 0;
++    m_arcade_pending = s_arcade_solo ? 3 : 0;
++    m_arcade_last_msg = L"-";
++    arcadeSetMessage(L"");
++
 +    // ARCADE : options accessibles uniquement avec la touche T
 +    // (Echap sur cet ecran propose toujours de quitter le jeu)
 +    if (Widget* bottom = getWidget("menu_bottomrow"))
@@ -751,7 +807,37 @@ index ccd4a46..97fdf54 100644
  #ifdef IOS_STK
      // iOS app doesn't like quit button in UI
      Widget* quit = getWidget("quit");
-@@ -618,14 +641,19 @@ void MainMenuScreen::eventCallback(Widget* widget, const std::string& name,
+@@ -258,6 +300,7 @@ void MainMenuScreen::init()
+ void MainMenuScreen::onUpdate(float delta)
+ {
+ #ifndef SERVER_ONLY
++    arcadeUpdate(delta);
+     NewsManager::get()->joinDownloadThreadIfExit();
+ 
+     IconButtonWidget* addons_icon = getWidget<IconButtonWidget>("addons");
+@@ -535,7 +578,20 @@ void MainMenuScreen::eventCallback(Widget* widget, const std::string& name,
+     }
+     else
+ #endif
+-    if (selection == "new")
++    if (selection == "new" && !s_arcade_solo)
++    {
++        // ARCADE : une autre borne invite -> on la rejoint, sinon on cree
++        // la partie (solo au bout de 10 s si personne ne nous rejoint)
++        if (m_arcade_pending == 0)
++        {
++            const bool invited = m_arcade_invite &&
++                m_arcade_invite_deadline > StkTime::getMonoTimeMs() + 500;
++            m_arcade_pending = invited ? 2 : 1;
++            arcadeSetMessage(L"C'EST PARTI !");
++        }
++        return;
++    }
++    else if (selection == "new")
+     {
+         NetworkConfig::get()->unsetNetworking();
+         KartSelectionScreen* s = OfflineKartSelectionScreen::getInstance();
+@@ -618,14 +674,19 @@ void MainMenuScreen::eventCallback(Widget* widget, const std::string& name,
      }
      else if (selection == "online")
      {
@@ -779,42 +865,229 @@ index ccd4a46..97fdf54 100644
      }
      else if (selection == "addons")
      {
-@@ -704,19 +732,8 @@ void MainMenuScreen::onDisabledItemClicked(const std::string& item)
+@@ -704,19 +765,155 @@ void MainMenuScreen::onDisabledItemClicked(const std::string& item)
  
  bool MainMenuScreen::onEscapePressed()
  {
 -    class ConfirmClose :
 -          public MessageDialog::IConfirmDialogListener
--    {
++    // ARCADE : Echap / Retour sur l'ecran principal ne fait RIEN.
++    // La fenetre "Voulez-vous vraiment quitter STK ?" n'existe plus.
++    // (seul Alt+F4 ferme le jeu)
++    return false;
++}   // onEscapePressed
++
++// ============================================================================
++// ARCADE : PRESS START, invitation entre bornes, solo au bout de 10 s
++// ============================================================================
++bool MainMenuScreen::s_arcade_solo = false;
++
++void MainMenuScreen::arcadeSetMessage(const core::stringw& msg)
++{
++    if (msg == m_arcade_last_msg)
++        return;
++    m_arcade_last_msg = msg;
++    LabelWidget* l = getWidget<LabelWidget>("arcade-msg");
++    if (l == NULL || l->getIrrlichtElement() == NULL)
++        return;
++    gui::IGUIStaticText* st = l->getIrrlichtElement<gui::IGUIStaticText>();
++    st->setOverrideFont(GUIEngine::getTitleFont());
++    st->setWordWrap(true);
++    st->setTextAlignment(gui::EGUIA_CENTER, gui::EGUIA_CENTER);
++    l->setText(msg, false);
++}   // arcadeSetMessage
++
++// ----------------------------------------------------------------------------
++void MainMenuScreen::arcadeNetworkPlayer()
++{
++    UserConfigParams::m_enable_network_splitscreen = false;
++    NetworkConfig::get()->cleanNetworkPlayers();
++    NetworkConfig::get()->addNetworkPlayer(
++        input_manager->getDeviceManager()->getLatestUsedDevice(),
++        PlayerManager::getCurrentPlayer(), HANDICAP_NONE);
++    NetworkConfig::get()->doneAddingNetworkPlayers();
++    NetworkConfig::get()->setIsLAN();
++    NetworkConfig::get()->setIsServer(false);
++}   // arcadeNetworkPlayer
++
++// ----------------------------------------------------------------------------
++void MainMenuScreen::arcadeUpdate(float dt)
++{
++    if (PlayerManager::getCurrentPlayer() == NULL)
++        return;
++    const uint64_t now = StkTime::getMonoTimeMs();
++
++    // retour d'une partie ou personne n'est venu -> solo
++    if (m_arcade_pending == 3)
+     {
 -    public:
 -        virtual void onConfirm()
--        {
++        if (m_arcade_scan && !m_arcade_scan->m_list_updated)
++            return;
++        m_arcade_scan.reset();
++        m_arcade_pending = 0;
++        s_arcade_solo = false;
++        NetworkConfig::get()->unsetNetworking();
++        KartSelectionScreen* s = OfflineKartSelectionScreen::getInstance();
++        s->setMultiplayer(false);
++        s->setFromOverworld(false);
++        s->push();
++        return;
++    }
++
++    // resultat de la recherche des parties sur le reseau
++    if (m_arcade_scan && m_arcade_scan->m_list_updated)
++    {
++        std::shared_ptr<Server> found;
++        for (auto& sv : m_arcade_scan->m_servers)
+         {
 -            GUIEngine::ModalDialog::dismiss();
 -            main_loop->abort();
 -        }   // onConfirm
 -    };   // ConfirmClose
--
++            const core::stringw& name = sv->getName();
++            if (name.find(L"SuperKart LAN") != 0)
++                continue;
++            if (sv->isGameStarted() || sv->isPasswordProtected() ||
++                sv->getCurrentPlayers() < 1 ||
++                sv->getCurrentPlayers() >= sv->getMaxPlayers())
++                continue;
++            if (std::find(m_arcade_expired.begin(), m_arcade_expired.end(),
++                name) != m_arcade_expired.end())
++                continue;
++            found = sv;
++            break;
++        }
++        m_arcade_scan.reset();
++        if (found)
++        {
++            if (found->getName() != m_arcade_invite_key)
++            {
++                m_arcade_invite_key = found->getName();
++                m_arcade_invite_deadline = now + 9000;
++            }
++            m_arcade_invite = found;
++        }
++        else
++        {
++            m_arcade_invite.reset();
++            m_arcade_invite_key = L"";
++        }
++    }
++    // invitation trop vieille : la partie a demarre (ou est passee en solo)
++    if (m_arcade_invite && now > m_arcade_invite_deadline)
++    {
++        m_arcade_expired.push_back(m_arcade_invite_key);
++        if (m_arcade_expired.size() > 50)
++            m_arcade_expired.erase(m_arcade_expired.begin());
++        m_arcade_invite.reset();
++        m_arcade_invite_key = L"";
++    }
+ 
 -    new MessageDialog(_("Are you sure you want to quit STK?"),
 -        MessageDialog::MESSAGE_DIALOG_YESNO, new ConfirmClose(),
 -        true/*delete_listener*/);
-+    // ARCADE : Echap / Retour sur l'ecran principal ne fait RIEN.
-+    // La fenetre "Voulez-vous vraiment quitter STK ?" n'existe plus.
-+    // (seul Alt+F4 ferme le jeu)
-     return false;
- }   // onEscapePressed
+-    return false;
+-}   // onEscapePressed
++    // le joueur a appuye sur Start : on attend la fin d'une recherche en cours
++    if (m_arcade_pending == 1 || m_arcade_pending == 2)
++    {
++        if (m_arcade_scan)
++            return;
++        const int action = m_arcade_pending;
++        m_arcade_pending = 0;
++        arcadeNetworkPlayer();
++        if (action == 2 && m_arcade_invite)
++        {
++            ServerConfig::m_private_server_password = "";
++            STKHost::create();
++            NetworkingLobby::s_arcade_deadline_ms =
++                std::max(m_arcade_invite_deadline, now + 2000);
++            NetworkingLobby::getInstance()->setJoinedServer(m_arcade_invite);
++        }
++        else
++        {
++            CreateServerScreen::createAutoLanServer();
++            NetworkingLobby::s_arcade_deadline_ms = now + 10000;
++        }
++        m_arcade_invite.reset();
++        NetworkingLobby::getInstance()->push();
++        return;
++    }
++
++    // nouvelle recherche toutes les 2 secondes
++    m_arcade_scan_timer -= dt;
++    if (!m_arcade_scan && m_arcade_scan_timer <= 0.0f)
++    {
++        m_arcade_scan_timer = 2.0f;
++        m_arcade_scan = ServersManager::get()->getLANRefreshRequest();
++    }
++
++    if (m_arcade_invite)
++    {
++        const int left = (int)((m_arcade_invite_deadline - now + 999) / 1000);
++        core::stringw msg = L"UNE PARTIE COMMENCE !\nAPPUIE SUR START POUR JOUER (";
++        msg += StringUtils::toWString(left);
++        msg += L")";
++        arcadeSetMessage(msg);
++    }
++    else
++        arcadeSetMessage(L"");
++}   // arcadeUpdate
+diff --git a/src/states_screens/main_menu_screen.hpp b/src/states_screens/main_menu_screen.hpp
+index ffe4a1b..f78d2bf 100644
+--- a/src/states_screens/main_menu_screen.hpp
++++ b/src/states_screens/main_menu_screen.hpp
+@@ -19,6 +19,10 @@
+ #define HEADER_MAIN_MENU_SCREEN_HPP
+ 
+ #include "guiengine/screen.hpp"
++#include <memory>
++#include <vector>
++struct ServerList;
++class Server;
+ 
+ namespace GUIEngine { class Widget;       class ListWidget; 
+                       class ButtonWidget; class IconButtonWidget;
+@@ -38,8 +42,23 @@ private:
+ 
+     core::stringw m_news_text;
+ 
++    // ARCADE : ecran "PRESS START" + invitation des autres bornes
++    std::shared_ptr<ServerList> m_arcade_scan;
++    float m_arcade_scan_timer;
++    std::shared_ptr<Server> m_arcade_invite;
++    irr::core::stringw m_arcade_invite_key;
++    std::vector<irr::core::stringw> m_arcade_expired;
++    uint64_t m_arcade_invite_deadline;
++    int m_arcade_pending; // 0 rien, 1 creer, 2 rejoindre, 3 solo
++    core::stringw m_arcade_last_msg;
++    void arcadeUpdate(float dt);
++    void arcadeSetMessage(const core::stringw& msg);
++    void arcadeNetworkPlayer();
++
+     MainMenuScreen();
+ public:
++    /** ARCADE : demande de lancer une partie solo au retour sur l'ecran. */
++    static bool s_arcade_solo;
+     virtual void onUpdate(float delta) OVERRIDE;
+ 
+     /** \brief implement callback from parent class GUIEngine::Screen */
 diff --git a/src/states_screens/online/create_server_screen.cpp b/src/states_screens/online/create_server_screen.cpp
-index 1e82d5d..48e03ce 100644
+index 1e82d5d..714bd12 100644
 --- a/src/states_screens/online/create_server_screen.cpp
 +++ b/src/states_screens/online/create_server_screen.cpp
-@@ -33,6 +33,7 @@
+@@ -33,7 +33,9 @@
  #include "network/socket_address.hpp"
  #include "network/stk_host.hpp"
  #include "online/online_profile.hpp"
 +#include "race/race_manager.hpp"
  #include "states_screens/state_manager.hpp"
++#include "utils/time.hpp"
  #include "states_screens/online/networking_lobby.hpp"
  #include "utils/stk_process.hpp"
-@@ -449,3 +450,54 @@ void CreateServerScreen::tearDown()
+ #include "utils/string_utils.hpp"
+@@ -449,3 +451,59 @@ void CreateServerScreen::tearDown()
  {
  }   // tearDown
  
@@ -835,6 +1108,9 @@ index 1e82d5d..48e03ce 100644
 +    core::stringw name = L"SuperKart LAN";
 +    if (PlayerManager::getCurrentPlayer())
 +        name = name + L" - " + PlayerManager::getCurrentPlayer()->getName();
++    // nom unique (deux bornes peuvent avoir le meme nom de pilote)
++    name = name + L" " + StringUtils::toWString(
++        (int)(StkTime::getMonoTimeMs() % 10000));
 +    if (name.size() > 30)
 +        name = name.subString(0, 30);
 +
@@ -847,7 +1123,9 @@ index 1e82d5d..48e03ce 100644
 +    ServerConfig::m_server_difficulty = RaceManager::DIFFICULTY_BEST; // SuperTux
 +    ServerConfig::m_server_max_players = max_players;
 +    ServerConfig::m_min_start_game_players = 2;
-+    ServerConfig::m_start_game_counter = 20.0f;   // depart auto 20 s apres le 2e joueur
++    // les bornes lancent la partie elles-memes au bout de 10 s ;
++    // securite : depart auto 15 s apres l'arrivee du 2e joueur
++    ServerConfig::m_start_game_counter = 15.0f;
 +    ServerConfig::m_voting_timeout = 90.0f;   // temps pour preparer sa partie
 +    ServerConfig::m_track_voting = true;
 +    // fin auto de la course apres le 1er arrive (un joueur absent ne bloque pas)
@@ -884,10 +1162,18 @@ index e396c45..9fee489 100644
      virtual void onUpdate(float delta) OVERRIDE;
  
 diff --git a/src/states_screens/online/networking_lobby.cpp b/src/states_screens/online/networking_lobby.cpp
-index 94caa41..0eea2bc 100644
+index 94caa41..6319a43 100644
 --- a/src/states_screens/online/networking_lobby.cpp
 +++ b/src/states_screens/online/networking_lobby.cpp
-@@ -85,6 +85,8 @@ NetworkingLobby::NetworkingLobby() : Screen("online/networking_lobby.stkgui")
+@@ -16,6 +16,7 @@
+ //  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ 
+ #include "states_screens/online/networking_lobby.hpp"
++#include "states_screens/main_menu_screen.hpp"
+ 
+ #include <cmath>
+ #include <algorithm>
+@@ -85,6 +86,8 @@ NetworkingLobby::NetworkingLobby() : Screen("online/networking_lobby.stkgui")
      //I18N: In the networking lobby
      m_header_text = _("Lobby");
      m_header = NULL;
@@ -896,16 +1182,22 @@ index 94caa41..0eea2bc 100644
      m_text_bubble = NULL;
      m_timeout_message = NULL;
      m_start_button = NULL;
-@@ -189,6 +191,8 @@ void NetworkingLobby::init()
+@@ -189,6 +192,14 @@ void NetworkingLobby::init()
      m_cur_starting_timer = std::numeric_limits<int64_t>::max();
      m_min_start_game_players = 0;
      m_timeout_message->setVisible(false);
 +    m_arcade_alone_since = 0;
 +    m_arcade_hidden = false;
++    m_arcade_ready_sent = false;
++    // ARCADE : retour au salon apres une course -> retour a PRESS START
++    m_arcade_leave = s_arcade_played;
++    s_arcade_played = false;
++    if (s_arcade_deadline_ms == 0)
++        s_arcade_deadline_ms = StkTime::getMonoTimeMs() + 10000;
  
      m_start_text = _("Start race");
      //I18N: In the networking lobby, ready button is to allow player to tell
-@@ -465,7 +469,7 @@ void NetworkingLobby::updateServerInfos()
+@@ -465,7 +476,7 @@ void NetworkingLobby::updateServerInfos()
  }   // updateServerInfos
  
  // ----------------------------------------------------------------------------
@@ -914,7 +1206,7 @@ index 94caa41..0eea2bc 100644
  {
      m_addon_install = NULL;
      if (NetworkConfig::get()->isServer() || !STKHost::existHost())
-@@ -692,6 +696,11 @@ void NetworkingLobby::onUpdate(float delta)
+@@ -692,6 +703,11 @@ void NetworkingLobby::onUpdate(float delta)
                  "Starting after %d seconds, "
                  "or once everyone has pressed the 'Ready' button.",
                  (int)remain);
@@ -926,7 +1218,7 @@ index 94caa41..0eea2bc 100644
              m_timeout_message->setText(msg, false);
          }
      }
-@@ -1089,3 +1098,132 @@ void NetworkingLobby::setJoinedServer(std::shared_ptr<Server> server)
+@@ -1089,3 +1105,165 @@ void NetworkingLobby::setJoinedServer(std::shared_ptr<Server> server)
      m_server_info.clear();
      m_header_text = _("Lobby");
  }   // setJoinedServer
@@ -998,7 +1290,9 @@ index 94caa41..0eea2bc 100644
 +}   // arcadeHideWidgets
 +
 +// ----------------------------------------------------------------------------
-+/** \return false si on a quitte le salon (personne d'autre n'est venu). */
++/** ARCADE : 10 secondes pour que les autres bornes appuient sur Start.
++ *  Seul a la fin -> partie solo. A plusieurs -> la partie se lance.
++ *  \return false si on a quitte le salon. */
 +bool NetworkingLobby::arcadeUpdate()
 +{
 +    const uint64_t now = StkTime::getMonoTimeMs();
@@ -1006,46 +1300,74 @@ index 94caa41..0eea2bc 100644
 +        m_arcade_alone_since = now;
 +    m_header_text = L"MULTIJOUEURS";
 +
++    if (m_arcade_leave)
++    {
++        m_arcade_leave = false;
++        s_arcade_deadline_ms = 0;
++        StateManager::get()->escapePressed();
++        return false;
++    }
++
 +    core::stringw msg;
 +    auto cl = LobbyProtocol::get<ClientLobby>();
 +    if (!cl || !cl->isLobbyReady())
 +    {
-+        msg = L"RECHERCHE DES JOUEURS...";
++        msg = L"CONNEXION...";
 +        m_arcade_alone_since = now;
 +    }
-+    else if (cl->isWaitingForGame())
++    else if (cl->isWaitingForGame() && !m_arcade_ready_sent)
 +    {
-+        msg = L"UNE COURSE EST EN COURS.\nATTENDS LA PROCHAINE !";
-+        m_arcade_alone_since = now;
++        // arrive trop tard : la course a deja demarre -> retour a PRESS START
++        msg = L"LA COURSE A DEJA COMMENCE !";
++        if (now - m_arcade_alone_since > 3000)
++        {
++            s_arcade_deadline_ms = 0;
++            StateManager::get()->escapePressed();
++            return false;
++        }
 +    }
 +    else
 +    {
++        m_arcade_alone_since = now;
 +        const unsigned players =
 +            m_player_list ? m_player_list->getItemCount() : 0;
-+        int remain = 20;
-+        if (players >= 2)
++        const int left = s_arcade_deadline_ms > now ?
++            (int)((s_arcade_deadline_ms - now + 999) / 1000) : 0;
++        if (!m_arcade_ready_sent && now >= s_arcade_deadline_ms)
 +        {
-+            m_arcade_alone_since = now;
-+            if (m_cur_starting_timer != std::numeric_limits<int64_t>::max())
++            if (players >= 2)
 +            {
-+                remain = (int)((m_cur_starting_timer - (int64_t)now) / 1000);
-+                if (remain < 0)
-+                    remain = 0;
++                // tout le monde est la : on lance la partie
++                NetworkString start(PROTOCOL_LOBBY_ROOM);
++                start.addUInt8(LobbyProtocol::LE_REQUEST_BEGIN);
++                STKHost::get()->sendToServer(&start, true);
++                m_arcade_ready_sent = true;
++                s_arcade_played = true;
 +            }
-+        }
-+        else
-+        {
-+            remain = 20 - (int)((now - m_arcade_alone_since) / 1000);
-+            if (remain <= 0)
++            else
 +            {
-+                // personne n'est venu : retour a l'ecran Multijoueurs / Solo
++                // personne n'a rejoint : partie solo
++                s_arcade_deadline_ms = 0;
++                MainMenuScreen::s_arcade_solo = true;
 +                StateManager::get()->escapePressed();
 +                return false;
 +            }
 +        }
-+        msg = L"LA PARTIE VA COMMENCER DANS\n";
-+        msg += StringUtils::toWString(remain);
-+        msg += (remain > 1) ? L" SECONDES" : L" SECONDE";
++        if (m_arcade_ready_sent)
++            msg = L"C'EST PARTI !";
++        else if (players >= 2)
++        {
++            msg = L"LA PARTIE COMMENCE DANS\n";
++            msg += StringUtils::toWString(left);
++            msg += L"\n";
++            msg += StringUtils::toWString(players);
++            msg += L" JOUEURS";
++        }
++        else
++        {
++            msg = L"EN ATTENTE D'AUTRES JOUEURS...\nPARTIE SOLO DANS ";
++            msg += StringUtils::toWString(left);
++        }
 +    }
 +
 +    if (m_text_bubble && m_text_bubble->getIrrlichtElement())
@@ -1059,11 +1381,14 @@ index 94caa41..0eea2bc 100644
 +    }
 +    return true;
 +}   // arcadeUpdate
++
++uint64_t NetworkingLobby::s_arcade_deadline_ms = 0;
++bool NetworkingLobby::s_arcade_played = false;
 diff --git a/src/states_screens/online/networking_lobby.hpp b/src/states_screens/online/networking_lobby.hpp
-index 9184ce9..bee0600 100644
+index 9184ce9..8c1c6d1 100644
 --- a/src/states_screens/online/networking_lobby.hpp
 +++ b/src/states_screens/online/networking_lobby.hpp
-@@ -95,6 +95,13 @@ private:
+@@ -95,6 +95,21 @@ private:
      GUIEngine::LabelWidget* m_header;
      GUIEngine::LabelWidget* m_text_bubble;
      GUIEngine::LabelWidget* m_timeout_message;
@@ -1071,6 +1396,14 @@ index 9184ce9..bee0600 100644
 +    /** ARCADE : salon simplifie (gros compte a rebours, liste des joueurs). */
 +    uint64_t m_arcade_alone_since;
 +    bool m_arcade_hidden;
++    bool m_arcade_ready_sent;
++    bool m_arcade_leave;
++public:
++    /** ARCADE : heure limite pour rejoindre (fin des 10 secondes). */
++    static uint64_t s_arcade_deadline_ms;
++    /** ARCADE : une partie a ete lancee depuis ce salon. */
++    static bool s_arcade_played;
++private:
 +    bool arcadeUpdate();
 +    void arcadeHideWidgets();
 +    void onUpdateStk(float delta);

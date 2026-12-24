@@ -78,4 +78,6 @@
     </div>
     <!-- ARCADE : logo ARTCADE en haut a droite -->
     <icon id="artcade" x="69%" y="1%" width="30%" height="17%" icon="gui/icons/artcade_logo.png"/>
+    <!-- ARCADE : message d'invitation ("UNE PARTIE COMMENCE ! APPUIE SUR START") -->
+    <label id="arcade-msg" x="3%" y="79%" width="94%" height="14%" text_align="center" word_wrap="true"/>
 </stkgui>
