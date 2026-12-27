@@ -753,7 +753,7 @@ index 3cc0052..a1a1e18 100644
      if (RaceManager::get()->getMajorMode() == RaceManager::MAJOR_MODE_GRAND_PRIX)
      {
 diff --git a/src/states_screens/main_menu_screen.cpp b/src/states_screens/main_menu_screen.cpp
-index ccd4a46..3282f05 100644
+index ccd4a46..4f17031 100644
 --- a/src/states_screens/main_menu_screen.cpp
 +++ b/src/states_screens/main_menu_screen.cpp
 @@ -18,6 +18,14 @@
@@ -813,17 +813,28 @@ index ccd4a46..3282f05 100644
      }
  
      // Initialize news iteration, show dialog when there's important news
-@@ -245,6 +268,25 @@ void MainMenuScreen::init()
+@@ -245,6 +268,36 @@ void MainMenuScreen::init()
      r->setFocusForPlayer(PLAYER_ID_GAME_MASTER);
      DemoWorld::resetIdleTime();
  
 +    // ARCADE : etat de l'ecran PRESS START
 +    NetworkingLobby::s_arcade_played = false;
-+    m_arcade_scan_timer = 1.5f;
++    m_arcade_scan_timer = 0.1f;
 +    m_arcade_invite.reset();
 +    m_arcade_invite_key = L"";
 +    m_arcade_invite_deadline = 0;
 +    m_arcade_pending = s_arcade_solo ? 3 : 0;
++    m_arcade_scan.reset();
++    if (s_arcade_join)
++    {
++        // regroupement : on rejoint tout de suite la partie gardee
++        m_arcade_invite = s_arcade_join;
++        m_arcade_invite_key = s_arcade_join->getName();
++        m_arcade_invite_deadline = s_arcade_join_deadline;
++        m_arcade_pending = 2;
++        s_arcade_join.reset();
++        s_arcade_solo = false;
++    }
 +    m_arcade_last_msg = L"-";
 +    arcadeSetMessage(L"");
 +
@@ -839,7 +850,7 @@ index ccd4a46..3282f05 100644
  #ifdef IOS_STK
      // iOS app doesn't like quit button in UI
      Widget* quit = getWidget("quit");
-@@ -258,6 +300,10 @@ void MainMenuScreen::init()
+@@ -258,6 +311,10 @@ void MainMenuScreen::init()
  void MainMenuScreen::onUpdate(float delta)
  {
  #ifndef SERVER_ONLY
@@ -850,7 +861,7 @@ index ccd4a46..3282f05 100644
      NewsManager::get()->joinDownloadThreadIfExit();
  
      IconButtonWidget* addons_icon = getWidget<IconButtonWidget>("addons");
-@@ -535,7 +581,20 @@ void MainMenuScreen::eventCallback(Widget* widget, const std::string& name,
+@@ -535,7 +592,20 @@ void MainMenuScreen::eventCallback(Widget* widget, const std::string& name,
      }
      else
  #endif
@@ -872,7 +883,7 @@ index ccd4a46..3282f05 100644
      {
          NetworkConfig::get()->unsetNetworking();
          KartSelectionScreen* s = OfflineKartSelectionScreen::getInstance();
-@@ -618,14 +677,19 @@ void MainMenuScreen::eventCallback(Widget* widget, const std::string& name,
+@@ -618,14 +688,19 @@ void MainMenuScreen::eventCallback(Widget* widget, const std::string& name,
      }
      else if (selection == "online")
      {
@@ -900,7 +911,7 @@ index ccd4a46..3282f05 100644
      }
      else if (selection == "addons")
      {
-@@ -704,19 +768,156 @@ void MainMenuScreen::onDisabledItemClicked(const std::string& item)
+@@ -704,19 +779,159 @@ void MainMenuScreen::onDisabledItemClicked(const std::string& item)
  
  bool MainMenuScreen::onEscapePressed()
  {
@@ -916,6 +927,8 @@ index ccd4a46..3282f05 100644
 +// ARCADE : PRESS START, invitation entre bornes, solo au bout de 10 s
 +// ============================================================================
 +bool MainMenuScreen::s_arcade_solo = false;
++std::shared_ptr<Server> MainMenuScreen::s_arcade_join;
++uint64_t MainMenuScreen::s_arcade_join_deadline = 0;
 +
 +void MainMenuScreen::arcadeSetMessage(const core::stringw& msg)
 +{
@@ -1049,7 +1062,8 @@ index ccd4a46..3282f05 100644
 +    m_arcade_scan_timer -= dt;
 +    if (!m_arcade_scan && m_arcade_scan_timer <= 0.0f)
 +    {
-+        m_arcade_scan_timer = 2.0f;
++        // une recherche dure 1 s : on enchaine presque sans pause
++        m_arcade_scan_timer = 0.2f;
 +        m_arcade_scan = ServersManager::get()->getLANRefreshRequest();
 +    }
  
@@ -1070,7 +1084,7 @@ index ccd4a46..3282f05 100644
 -}   // onEscapePressed
 +}   // arcadeUpdate
 diff --git a/src/states_screens/main_menu_screen.hpp b/src/states_screens/main_menu_screen.hpp
-index ffe4a1b..841ed1f 100644
+index ffe4a1b..e47c57e 100644
 --- a/src/states_screens/main_menu_screen.hpp
 +++ b/src/states_screens/main_menu_screen.hpp
 @@ -19,6 +19,10 @@
@@ -1084,7 +1098,7 @@ index ffe4a1b..841ed1f 100644
  
  namespace GUIEngine { class Widget;       class ListWidget; 
                        class ButtonWidget; class IconButtonWidget;
-@@ -38,8 +42,24 @@ private:
+@@ -38,8 +42,27 @@ private:
  
      core::stringw m_news_text;
  
@@ -1106,6 +1120,9 @@ index ffe4a1b..841ed1f 100644
  public:
 +    /** ARCADE : demande de lancer une partie solo au retour sur l'ecran. */
 +    static bool s_arcade_solo;
++    /** ARCADE : partie a rejoindre au retour sur l'ecran (regroupement). */
++    static std::shared_ptr<Server> s_arcade_join;
++    static uint64_t s_arcade_join_deadline;
      virtual void onUpdate(float delta) OVERRIDE;
  
      /** \brief implement callback from parent class GUIEngine::Screen */
@@ -1198,18 +1215,19 @@ index e396c45..9fee489 100644
      virtual void onUpdate(float delta) OVERRIDE;
  
 diff --git a/src/states_screens/online/networking_lobby.cpp b/src/states_screens/online/networking_lobby.cpp
-index 94caa41..2e22336 100644
+index 94caa41..62fae83 100644
 --- a/src/states_screens/online/networking_lobby.cpp
 +++ b/src/states_screens/online/networking_lobby.cpp
-@@ -16,6 +16,7 @@
+@@ -16,6 +16,8 @@
  //  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  
  #include "states_screens/online/networking_lobby.hpp"
++#include "network/servers_manager.hpp"
 +#include "states_screens/main_menu_screen.hpp"
  
  #include <cmath>
  #include <algorithm>
-@@ -85,6 +86,8 @@ NetworkingLobby::NetworkingLobby() : Screen("online/networking_lobby.stkgui")
+@@ -85,6 +87,8 @@ NetworkingLobby::NetworkingLobby() : Screen("online/networking_lobby.stkgui")
      //I18N: In the networking lobby
      m_header_text = _("Lobby");
      m_header = NULL;
@@ -1218,13 +1236,15 @@ index 94caa41..2e22336 100644
      m_text_bubble = NULL;
      m_timeout_message = NULL;
      m_start_button = NULL;
-@@ -189,6 +192,14 @@ void NetworkingLobby::init()
+@@ -189,6 +193,16 @@ void NetworkingLobby::init()
      m_cur_starting_timer = std::numeric_limits<int64_t>::max();
      m_min_start_game_players = 0;
      m_timeout_message->setVisible(false);
 +    m_arcade_alone_since = 0;
 +    m_arcade_hidden = false;
 +    m_arcade_ready_sent = false;
++    m_arcade_scan.reset();
++    m_arcade_next_scan = 0;
 +    // ARCADE : retour au salon apres une course -> retour a PRESS START
 +    m_arcade_leave = s_arcade_played;
 +    s_arcade_played = false;
@@ -1233,7 +1253,7 @@ index 94caa41..2e22336 100644
  
      m_start_text = _("Start race");
      //I18N: In the networking lobby, ready button is to allow player to tell
-@@ -465,7 +476,7 @@ void NetworkingLobby::updateServerInfos()
+@@ -465,7 +479,7 @@ void NetworkingLobby::updateServerInfos()
  }   // updateServerInfos
  
  // ----------------------------------------------------------------------------
@@ -1242,7 +1262,7 @@ index 94caa41..2e22336 100644
  {
      m_addon_install = NULL;
      if (NetworkConfig::get()->isServer() || !STKHost::existHost())
-@@ -692,6 +703,11 @@ void NetworkingLobby::onUpdate(float delta)
+@@ -692,6 +706,11 @@ void NetworkingLobby::onUpdate(float delta)
                  "Starting after %d seconds, "
                  "or once everyone has pressed the 'Ready' button.",
                  (int)remain);
@@ -1254,7 +1274,7 @@ index 94caa41..2e22336 100644
              m_timeout_message->setText(msg, false);
          }
      }
-@@ -1089,3 +1105,165 @@ void NetworkingLobby::setJoinedServer(std::shared_ptr<Server> server)
+@@ -1089,3 +1108,219 @@ void NetworkingLobby::setJoinedServer(std::shared_ptr<Server> server)
      m_server_info.clear();
      m_header_text = _("Lobby");
  }   // setJoinedServer
@@ -1369,6 +1389,10 @@ index 94caa41..2e22336 100644
 +            m_player_list ? m_player_list->getItemCount() : 0;
 +        const int left = s_arcade_deadline_ms > now ?
 +            (int)((s_arcade_deadline_ms - now + 999) / 1000) : 0;
++        // seul dans sa propre partie : une autre borne a-t-elle appuye sur
++        // Start en meme temps ? -> on se regroupe
++        if (players < 2 && !m_arcade_ready_sent && arcadeMergeCheck(now))
++            return false;
 +        if (!m_arcade_ready_sent && now >= s_arcade_deadline_ms)
 +        {
 +            if (players >= 2)
@@ -1420,11 +1444,69 @@ index 94caa41..2e22336 100644
 +
 +uint64_t NetworkingLobby::s_arcade_deadline_ms = 0;
 +bool NetworkingLobby::s_arcade_played = false;
++
++// ----------------------------------------------------------------------------
++/** ARCADE : deux bornes (ou plus) ont appuye sur Start presque en meme temps
++ *  et ont chacune ouvert une partie. Celle dont le nom est le plus petit est
++ *  gardee ; les autres quittent la leur et la rejoignent.
++ *  \return true si on quitte le salon pour rejoindre l'autre partie. */
++bool NetworkingLobby::arcadeMergeCheck(uint64_t now)
++{
++    // seulement si c'est ce PC qui a ouvert la partie
++    if (!STKHost::existHost() || !STKHost::get()->isClientServer() ||
++        !m_joined_server)
++        return false;
++
++    if (m_arcade_scan && m_arcade_scan->m_list_updated)
++    {
++        const core::stringw& mine = m_joined_server->getName();
++        std::shared_ptr<Server> best;
++        for (auto& sv : m_arcade_scan->m_servers)
++        {
++            const core::stringw& name = sv->getName();
++            if (name.find(L"SuperKart LAN") != 0 || name == mine)
++                continue;
++            if (sv->isGameStarted() || sv->isPasswordProtected() ||
++                sv->getCurrentPlayers() >= sv->getMaxPlayers())
++                continue;
++            if (!(name < mine))
++                continue;   // c'est l'autre borne qui viendra chez nous
++            if (!best || name < best->getName())
++                best = sv;
++        }
++        m_arcade_scan.reset();
++        if (best)
++        {
++            Log::info("NetworkingLobby", "Arcade : regroupement avec %s",
++                StringUtils::wideToUtf8(best->getName()).c_str());
++            MainMenuScreen::s_arcade_join = best;
++            MainMenuScreen::s_arcade_join_deadline =
++                std::max(s_arcade_deadline_ms, now + 3000);
++            s_arcade_deadline_ms = 0;
++            StateManager::get()->arcadeForceEscape();
++            return true;
++        }
++    }
++    if (!m_arcade_scan && now >= m_arcade_next_scan)
++    {
++        m_arcade_next_scan = now + 1200;
++        m_arcade_scan = ServersManager::get()->getLANRefreshRequest();
++    }
++    return false;
++}   // arcadeMergeCheck
 diff --git a/src/states_screens/online/networking_lobby.hpp b/src/states_screens/online/networking_lobby.hpp
-index 9184ce9..8c1c6d1 100644
+index 9184ce9..91e881e 100644
 --- a/src/states_screens/online/networking_lobby.hpp
 +++ b/src/states_screens/online/networking_lobby.hpp
-@@ -95,6 +95,21 @@ private:
+@@ -28,6 +28,7 @@
+ class Addon;
+ class InputDevice;
+ class Server;
++struct ServerList;
+ enum KartTeam : int8_t;
+ struct LobbyPlayer;
+ 
+@@ -95,6 +96,25 @@ private:
      GUIEngine::LabelWidget* m_header;
      GUIEngine::LabelWidget* m_text_bubble;
      GUIEngine::LabelWidget* m_timeout_message;
@@ -1434,6 +1516,10 @@ index 9184ce9..8c1c6d1 100644
 +    bool m_arcade_hidden;
 +    bool m_arcade_ready_sent;
 +    bool m_arcade_leave;
++    /** ARCADE : recherche d'une autre partie ouverte en meme temps. */
++    std::shared_ptr<ServerList> m_arcade_scan;
++    uint64_t m_arcade_next_scan;
++    bool arcadeMergeCheck(uint64_t now);
 +public:
 +    /** ARCADE : heure limite pour rejoindre (fin des 10 secondes). */
 +    static uint64_t s_arcade_deadline_ms;
