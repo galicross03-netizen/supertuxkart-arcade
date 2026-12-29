@@ -1215,7 +1215,7 @@ index e396c45..9fee489 100644
      virtual void onUpdate(float delta) OVERRIDE;
  
 diff --git a/src/states_screens/online/networking_lobby.cpp b/src/states_screens/online/networking_lobby.cpp
-index 94caa41..62fae83 100644
+index 94caa41..0765426 100644
 --- a/src/states_screens/online/networking_lobby.cpp
 +++ b/src/states_screens/online/networking_lobby.cpp
 @@ -16,6 +16,8 @@
@@ -1236,13 +1236,15 @@ index 94caa41..62fae83 100644
      m_text_bubble = NULL;
      m_timeout_message = NULL;
      m_start_button = NULL;
-@@ -189,6 +193,16 @@ void NetworkingLobby::init()
+@@ -189,6 +193,18 @@ void NetworkingLobby::init()
      m_cur_starting_timer = std::numeric_limits<int64_t>::max();
      m_min_start_game_players = 0;
      m_timeout_message->setVisible(false);
 +    m_arcade_alone_since = 0;
 +    m_arcade_hidden = false;
 +    m_arcade_ready_sent = false;
++    m_arcade_ready_time = 0;
++    m_arcade_ready_resent = false;
 +    m_arcade_scan.reset();
 +    m_arcade_next_scan = 0;
 +    // ARCADE : retour au salon apres une course -> retour a PRESS START
@@ -1253,7 +1255,7 @@ index 94caa41..62fae83 100644
  
      m_start_text = _("Start race");
      //I18N: In the networking lobby, ready button is to allow player to tell
-@@ -465,7 +479,7 @@ void NetworkingLobby::updateServerInfos()
+@@ -465,7 +481,7 @@ void NetworkingLobby::updateServerInfos()
  }   // updateServerInfos
  
  // ----------------------------------------------------------------------------
@@ -1262,7 +1264,7 @@ index 94caa41..62fae83 100644
  {
      m_addon_install = NULL;
      if (NetworkConfig::get()->isServer() || !STKHost::existHost())
-@@ -692,6 +706,11 @@ void NetworkingLobby::onUpdate(float delta)
+@@ -692,6 +708,11 @@ void NetworkingLobby::onUpdate(float delta)
                  "Starting after %d seconds, "
                  "or once everyone has pressed the 'Ready' button.",
                  (int)remain);
@@ -1274,7 +1276,7 @@ index 94caa41..62fae83 100644
              m_timeout_message->setText(msg, false);
          }
      }
-@@ -1089,3 +1108,219 @@ void NetworkingLobby::setJoinedServer(std::shared_ptr<Server> server)
+@@ -1089,3 +1110,252 @@ void NetworkingLobby::setJoinedServer(std::shared_ptr<Server> server)
      m_server_info.clear();
      m_header_text = _("Lobby");
  }   // setJoinedServer
@@ -1402,6 +1404,7 @@ index 94caa41..62fae83 100644
 +                start.addUInt8(LobbyProtocol::LE_REQUEST_BEGIN);
 +                STKHost::get()->sendToServer(&start, true);
 +                m_arcade_ready_sent = true;
++                m_arcade_ready_time = now;
 +                s_arcade_played = true;
 +            }
 +            else
@@ -1414,7 +1417,39 @@ index 94caa41..62fae83 100644
 +            }
 +        }
 +        if (m_arcade_ready_sent)
++        {
 +            msg = L"C'EST PARTI !";
++            // securite 1 : le serveur ne nous voit pas "pret" -> on renvoie
++            if (!m_arcade_ready_resent && now > m_arcade_ready_time + 3000)
++            {
++                bool me_ready = false;
++                const uint32_t me = STKHost::get()->getMyHostId();
++                for (const LobbyPlayer& lp : cl->getLobbyPlayers())
++                {
++                    if (lp.m_host_id == me && lp.m_icon_id == 4)
++                        me_ready = true;
++                }
++                if (!me_ready)
++                {
++                    Log::warn("NetworkingLobby",
++                        "Arcade : pret non pris en compte, renvoi.");
++                    NetworkString again(PROTOCOL_LOBBY_ROOM);
++                    again.addUInt8(LobbyProtocol::LE_REQUEST_BEGIN);
++                    STKHost::get()->sendToServer(&again, true);
++                }
++                m_arcade_ready_resent = true;
++            }
++            // securite 2 : toujours bloque -> retour a PRESS START
++            if (now > m_arcade_ready_time + 15000)
++            {
++                Log::warn("NetworkingLobby",
++                    "Arcade : la partie ne demarre pas, retour a PRESS START.");
++                s_arcade_deadline_ms = 0;
++                s_arcade_played = false;
++                StateManager::get()->arcadeForceEscape();
++                return false;
++            }
++        }
 +        else if (players >= 2)
 +        {
 +            msg = L"LA PARTIE COMMENCE DANS\n";
@@ -1495,7 +1530,7 @@ index 94caa41..62fae83 100644
 +    return false;
 +}   // arcadeMergeCheck
 diff --git a/src/states_screens/online/networking_lobby.hpp b/src/states_screens/online/networking_lobby.hpp
-index 9184ce9..91e881e 100644
+index 9184ce9..2b9ee81 100644
 --- a/src/states_screens/online/networking_lobby.hpp
 +++ b/src/states_screens/online/networking_lobby.hpp
 @@ -28,6 +28,7 @@
@@ -1506,7 +1541,7 @@ index 9184ce9..91e881e 100644
  enum KartTeam : int8_t;
  struct LobbyPlayer;
  
-@@ -95,6 +96,25 @@ private:
+@@ -95,6 +96,27 @@ private:
      GUIEngine::LabelWidget* m_header;
      GUIEngine::LabelWidget* m_text_bubble;
      GUIEngine::LabelWidget* m_timeout_message;
@@ -1515,6 +1550,8 @@ index 9184ce9..91e881e 100644
 +    uint64_t m_arcade_alone_since;
 +    bool m_arcade_hidden;
 +    bool m_arcade_ready_sent;
++    uint64_t m_arcade_ready_time;
++    bool m_arcade_ready_resent;
 +    bool m_arcade_leave;
 +    /** ARCADE : recherche d'une autre partie ouverte en meme temps. */
 +    std::shared_ptr<ServerList> m_arcade_scan;
